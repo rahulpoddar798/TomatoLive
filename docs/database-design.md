@@ -58,7 +58,7 @@ ORDER BY distance_m, rider_id;
 
 The [candidate query](../src/location/availability.ts) takes a restaurant UUID and a radius in meters. The indexed search adds 1 mm to account for geodesic rounding. The exact distance comparison applies the inclusive configured radius. The slot check returns each rider once. A result is a snapshot and requires a fresh check before reservation. No scheduled offline sweep is needed. Tests inspect the query plan with 3,000 additional distant riders.
 
-This query identifies nearby online riders. Check capacity separately before offering a slot.
+The [dispatcher](../src/dispatch/dispatch.ts) joins candidates to individual free slots, accounts for rejection and expiry history and locks one slot with SKIP LOCKED. It then locks the location for a freshness and distance check. The active order and slot indexes arbitrate concurrent inserts.
 
 ## Transaction conventions
 
@@ -70,7 +70,7 @@ Use PostgreSQL READ COMMITTED and Drizzle's transaction callback. Pass the callb
 4. Commit timeline entries and the corresponding state changes together. Insert a dispatch job in the transaction that marks an order ready. Save the creation response and customer key before the creating transaction commits. On a duplicate key roll back the entire attempted creation, then compare the committed fingerprint before replay.
 5. Only retry the whole transaction on serialization failure or deadlock with bounded backoff. Handle unique conflicts according to their named constraint. Re-evaluate candidates after a dispatch conflict.
 
-These are service conventions for later phases. The database tests exercise locks and uniqueness directly.
+The worker deletes the claimed job in the processing transaction. Failure rolls back the deletion. A successful reservation creates an expiry job using the exact database deadline. Unavailable work gets a new due time and incremented attempt count. Each expiry targets its original offer ID, so a stale job cannot close a replacement. Rider actions lock the order, offer and slot before answering. A failed eligibility check or late response commits release and requeue before reporting a conflict.
 
 ## Migration workflow
 
@@ -80,4 +80,4 @@ These are service conventions for later phases. The database tests exercise lock
 4. For schema edits, run `npm run db:generate -- --name=description`. Review and commit the SQL, metadata snapshots and journal together. Use custom migrations for extension and trigger changes. Keep applied files immutable. Restore a backup or add a corrective migration if a data change must be reversed.
 5. Run `npm run db:check` for journal consistency and `npm run test:db` for data integrity. The latter creates an isolated database from template0 using the configured server, applies migrations twice and removes the temporary database afterward. It requires database creation and PostGIS installation privileges. Use the development or CI server for this check.
 
-The tests include a selective GiST plan on 3,002 points, constraints, Drizzle coordinate round trips, job rollback and contention on both allocation indexes. They do not measure citywide throughput or exercise the future HTTP dispatch worker.
+The tests include a selective GiST plan on 3,002 points, constraints, Drizzle coordinate round trips, job rollback, contention on both allocation indexes, dispatch process restarts and rider action races. Citywide throughput requires a separate load test.

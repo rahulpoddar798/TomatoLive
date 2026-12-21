@@ -1,6 +1,6 @@
 # Tomato Live progress
 
-**Phase 6 verified locally and approved for publication.** Phase 5 published at 3f4fc56. [Hosted checks](https://github.com/rahulpoddar798/TomatoLive/actions/runs/50886028880) passed. See [database design](docs/database-design.md) and [Phase 6 results](#phase-6-integration-and-regression-gate).
+**Phase 7 verified locally and approved for publication.** Phase 6 published at ae51119. [Hosted checks](https://github.com/rahulpoddar798/TomatoLive/actions/runs/50890021786) passed. See [database design](docs/database-design.md) and [Phase 7 results](#phase-7-integration-and-regression-gate).
 
 ## Phase 1 • Project foundation
 
@@ -338,3 +338,56 @@ The 18 staged files matched. git diff --cached --check and the credential scan p
 ### Phase 6 publication
 
 The owner approved the 16 Phase 6 files. Verify staged paths, whitespace and credential exclusions. Confirm remote main and the push workflow match the new commit. Verify hosted location checks, regressions and database cleanup before reporting.
+
+The 16 staged paths matched. git diff --cached --check and the credential scan passed. git push origin main and git ls-remote confirmed ae511198d44c7510e5e3855ea1d1d63e55ab1c19. gh run watch 50890021786 --exit-status and gh run view --log verified the matching SHA. All 12 steps passed including database cleanup. The job took 50 seconds. Jest passed 18/18 and Node passed 9/9. PostGIS checks passed for authenticated concurrent pings, freshness, recovery, radius, capacity, GiST usage, OpenAPI and prior order and payment behavior. No failed or skipped steps. The benchmark ran locally only. Two esbuild-kit deprecations and the VM modules warning remain.
+
+## Phase 7 • Dispatch
+
+### Acceptance checklist
+
+| # | Task | Evidence required before advancing |
+| --- | --- | --- |
+| 1 | Dispatch contract | Verify existing READY transaction, lock order, slot constraints and evaluator routes. Confirm retry policy, rider actions and eligibility at acceptance. |
+| 2 | Durable queue | Prove READY commits exactly one dispatch job and no HTTP-side offer. Verify due ordering, SKIP LOCKED claims, rollback recovery and safe handling of obsolete jobs. |
+| 3 | Selection and reservation | Recheck paid READY state, freshness, distance and free capacity under lock. Verify nearest eligible selection, deterministic ties, one active order and slot, atomic pending offer, 30-second deadline, timeline and expiry job. |
+| 4 | Offer retrieval | Verify GET /api/riders/:id/offers returns exactly the required envelope for the authenticated rider, including empty lists. Exclude expired and closed offers. Deny unauthorized access. |
+| 5 | Acceptance | Check ownership and database time after locks. Verify acceptance strictly before expiry, one assignment, unchanged READY status, rejection of late or conflicting actions and correct slot occupancy. |
+| 6 | Rejection, expiry and retries | Verify slot release, next eligible rider, no-candidate backoff, prior rider rules and stale timeout safety. Check a real 30-second timeout. |
+| 7 | Worker runtime | Run the separate worker with the existing database and app image. Verify automatic processing, idle behavior, graceful shutdown and queued work after restart. |
+| 8 | Lifecycle and concurrency | Exercise signed payment through READY, offers, assigned pickup, delivery and cancellation. Race workers and rider actions in PostGIS and assert no duplicate assignments, over-capacity or late acceptance. |
+| 9 | Documentation | Verify Swagger, examples, environment settings, process startup, lock order, timeout and retry descriptions. |
+| Gate | Integration and regression | Run full checks, isolated Compose smoke tests and credential checks. Record timings, failures, retries and gaps. Publication and Phase 8 require separate approval. |
+
+### Verification log
+
+- Phase 7 start approved. Task 1 review confirmed the existing READY transaction inserts a DISPATCH job. Order changes lock the order before the offer, require assigned-rider pickup and close active offers on delivery or cancellation. Database indexes enforce active order and slot uniqueness. The 5 km candidate query is a snapshot. The worker must recheck eligibility. Retry policy, rider actions and acceptance eligibility await owner input. Documentation review only, no runtime tests run.
+
+- **1 passed.** Owner approved immediate next untried rider after rejection or expiry. Retry after 2, 4, 8 then 15 seconds while READY. A timed-out rider can retry 60 seconds after expiry only if no new candidate qualifies. Never reoffer an explicitly rejected order to that rider. Rider-only accept and reject use empty POSTs, return 200 with offer_id, order_id and status, or 409 for stale actions. Recheck freshness and radius on acceptance. If ineligible, release and requeue with 409. Keep READY until pickup. Confirmed the exact GET envelope and accept route against the brief. Existing queue and slot schema supports these choices.
+
+- **2 passed.** Strict incremental tsc and node --env-file=.env tests/database/verify.js --dispatch passed against a disposable PostGIS database. Two paid HTTP orders produced exactly two jobs and zero offers. The second transaction skipped the first claim, rollback restored the first job, a future job stayed queued and a cancelled order's job was discarded.
+
+- **3 passed.** Incremental tsc and node --env-file=.env tests/database/verify.js --dispatch passed. The worker took a real slot, resolved nearest ties by rider ID, skipped an occupied slot and wrote one timeline entry and expiry job at exactly 30 seconds. Forced expiry insert failure rolled the offer back and restored the job. Duplicate dispatch left one offer.
+
+- **4 passed.** Incremental tsc and node --env-file=.env tests/database/verify.js --dispatch passed. Exact offers envelope and fields verified with empty, pending, cancelled and past-deadline cases. Anonymous requests returned 401, other riders and non-rider roles 403, invalid ID 400.
+
+- **5 passed.** Incremental tsc and node --env-file=.env tests/database/verify.js --dispatch passed. Verified owner-only acceptance, unchanged READY, accepted_at before expiry, no pending listing after acceptance, 400/401/403/404 errors and 409 on repeated, cancelled, late, offline or out-of-radius actions. Confirmed committed release and redispatch on failed eligibility.
+
+- **6 passed.** Incremental tsc and node --env-file=.env tests/database/verify.js --dispatch passed. Verified explicit rejection, no reoffer after rejection, stale expiry harmless to replacement, retry intervals of 2/4/8/15/15 seconds by checking persisted scheduling and advancing due times, then new availability. Waited a real 30 seconds for expiry and reassignment. Verified cooldown exclusion and simulated 61 seconds elapsed for fallback eligibility.
+
+- **7 passed.** docker compose config --quiet, incremental tsc and node --env-file=.env tests/database/verify.js --dispatch passed. Separate worker processes handled work after idle polling, exited cleanly on disconnect and recovered an order queued while stopped. Local Compose database showed zero queued jobs before the runtime change. Docker image and signal checks follow at the gate.
+
+- **8 passed.** Incremental tsc and node --env-file=.env tests/database/verify.js --dispatch verified a request blocked on a real capacity slot until after expiry returned 409, and accept/reject produced one winner. Four concurrent consumers took seven paid orders plus duplicate jobs with four available slots. No duplicate order or slot, one acceptance per offer, unrelated pickup denied, delivery released capacity and cancellation cleared remaining assignments. Freshness is evaluated after acquiring the location lock. First run passed with pg concurrent client warning during fixture insertion. Serialized only those fixture inserts and reran the same suite with all races still concurrent. It passed without the warning.
+
+- **9 passed.** Incremental tsc and node --env-file=.env tests/database/verify.js --dispatch passed. Verified all three Swagger operations, bearer metadata, path parameters, absent request bodies, exact response fields and declared statuses. Node parsed the README example and checked paths. docker compose config --services reported db, worker and api. Updated queue, startup, locking, deadline and retry documentation.
+
+### Phase 7 integration and regression gate
+
+- npm.cmd run check exited 0. Lint, format, strict types, migration checks and build passed. Jest passed 18/18 and Node passed 9/9 including 288 transition combinations. No skipped tests. Existing VM modules warning remains. PostGIS, auth, location, order and payment suites passed, plus all ten dispatch checks including a real timeout, separate processes and conflicting actions. git diff --check passed with a local line ending warning. Credential scan matched no local secrets or evaluator key prefix in the proposed 15 files.
+
+- npm.cmd audit found zero known vulnerabilities. Isolated docker compose up --build -d --wait and docker compose run --rm --no-deps -T api npm run db:migrate passed. Worker UID 1000 waited for migrations. Real HTTP smoke test created two riders, paid an order, observed nearest offer 229 ms after starting READY, rejected it, saw replacement at 1,044 ms and accepted in 36 ms. These are single observations including polling, not percentiles. Verified pickup, delivery and SQL totals of one REJECTED, one COMPLETED, one DELIVERED and no active offers. docker compose stop worker logged a clean shutdown. Removed only the isolated project and its temporary volume.
+- Verified zero pending development jobs before docker compose up --build -d --wait api worker. API and PostGIS healthy, worker logged ready. HTTP readiness 200, anonymous offers 401, Swagger accept route present and evaluator disabled.
+- **All nine tasks passed locally.** Seven modified and eight new files cover worker, offer API, Compose, scripts, tests and docs. No migration or new dependency. The 100-rider/300-order simulator, sustained p95 measurements and wider crash recovery tests remain for later phases. Phase 8 requires separate approval.
+
+### Phase 7 publication
+
+The owner approved the 15 Phase 7 files. Check the staged manifest, whitespace and credential exclusions. Verify the remote main SHA and matching push workflow, including all dispatch tests, regressions and database cleanup.

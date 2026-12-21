@@ -160,6 +160,11 @@ async function verify() {
       );
     }
     migrate();
+    if (process.argv.includes('--dispatch')) {
+      const { checkDispatch } = await import('../dispatch/verify.js');
+      await checkDispatch(server.href, a);
+      return;
+    }
     if (process.argv.includes('--benchmark-location')) {
       const { benchmark } = await import('../location/benchmark.js');
       await benchmark(server.href, a);

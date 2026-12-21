@@ -1,6 +1,6 @@
 # Tomato Live
 
-Backend for food order dispatch and live delivery tracking. The NestJS/Fastify server includes health probes, request IDs, logging, OpenAPI, [PostGIS storage and migrations](docs/database-design.md), JWT authentication, evaluation actors, [rider location](#rider-location), [orders](#orders) and [payments](#payments). [Progress and verification](PROGRESS.md)
+Backend for food order dispatch and live delivery tracking. The NestJS/Fastify server includes health probes, request IDs, logging, OpenAPI, [PostGIS storage and migrations](docs/database-design.md), JWT authentication, evaluation actors, [rider location](#rider-location), [orders](#orders), [payments](#payments) and [dispatch](#dispatch). [Progress and verification](PROGRESS.md)
 
 ## Start locally
 
@@ -26,7 +26,7 @@ Each response includes `X-Request-Id`. Errors include `error.code`, `error.messa
 
 ## Run the app on the host
 
-If you already started both containers, stop the API with `docker compose stop api` to free its port. Make sure you have initialized the environment once.
+If Compose is running, use `docker compose stop api worker` before running both processes on the host. Initialize the environment once.
 
 ```sh
 docker compose up -d --wait db
@@ -36,20 +36,20 @@ npm run db:migrate
 npm start
 ```
 
-Press Ctrl+C to stop the host process. The app listens on all interfaces for container compatibility. Compose publishes only on loopback. Run `docker compose down` to stop and remove this project's containers and network, keeping the data volume.
+In a second terminal run `npm run worker`. Press Ctrl+C in each terminal to stop both processes. The app listens on all interfaces for container compatibility. Compose publishes only on loopback. Run `docker compose down` to stop and remove this project's containers and network, keeping the data volume.
 
 ## Settings
 
-| Variable                 | Use                                                                                                                    |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `PORT`                   | Host HTTP port, default 3000. The Compose API uses port 3000 internally.                                               |
-| `POSTGRES_PORT`          | Host database port, default 15432. If you change it, also update the port in the host URL.                             |
-| `POSTGRES_PASSWORD`      | Generated URL-safe local database password. Applied when the database volume is initialized.                           |
-| `DATABASE_URL`           | Required PostgreSQL URL for the host application and integration tests. Compose supplies an internal URL at `db:5432`. |
-| `JWT_SECRET`             | Required signing key. Fresh setup generates 32 random bytes encoded as 64 hexadecimal characters.                      |
-| `ENABLE_EVAL`            | Defaults to false. Only the literal `true` enables public actor generation.                                            |
-| `PAYMENT_WEBHOOK_SECRET` | Required provider signing secret. Fresh setup generates an independent random value.                                   |
-| `DISPATCH_RADIUS_METERS` | Positive integer search radius around the restaurant, default 5000. Restart the API after changing it.                 |
+| Variable                 | Use                                                                                                                                    |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                   | Host HTTP port, default 3000. The Compose API uses port 3000 internally.                                                               |
+| `POSTGRES_PORT`          | Host database port, default 15432. If you change it, also update the port in the host URL.                                             |
+| `POSTGRES_PASSWORD`      | Generated URL-safe local database password. Applied when the database volume is initialized.                                           |
+| `DATABASE_URL`           | Required PostgreSQL URL for the host application and integration tests. Compose supplies an internal URL at `db:5432`.                 |
+| `JWT_SECRET`             | Required signing key. Fresh setup generates 32 random bytes encoded as 64 hexadecimal characters.                                      |
+| `ENABLE_EVAL`            | Defaults to false. Only the literal `true` enables public actor generation.                                                            |
+| `PAYMENT_WEBHOOK_SECRET` | Required provider signing secret. Fresh setup generates an independent random value.                                                   |
+| `DISPATCH_RADIUS_METERS` | Positive integer search radius around the restaurant, default 5000. Set the same value on API and worker. Recreate both after changes. |
 
 Keep the password and URL consistent. Editing the password in the file does not rotate a database user's password in an existing volume. Shell variables take precedence over the file. Keep the generated file local. For a hosted process, inject a private database URL and the assigned port through the host environment. Use a PostGIS-enabled database.
 
@@ -114,7 +114,7 @@ HTTP 200 returns the rider ID and database heartbeat in UTC. Example response
 
 Invalid coordinates, client timestamps, extra fields or malformed IDs return 400. Missing or invalid JWTs return 401. Other riders and all other roles, including admins, receive 403. A missing rider profile returns 404.
 
-Each ping replaces one latest position. At 60 seconds without an update a rider drops out of the internal search. A fresh ping restores eligibility if a slot is free. Pending and accepted offers occupy slots. Candidates within the configured radius (including the boundary) appear once each, nearest first, with rider ID breaking ties. The search neither exposes rider locations publicly nor reserves capacity. The dispatch worker will recheck eligibility under lock.
+Each ping replaces one latest position. At 60 seconds without an update a rider drops out of the internal search. A fresh ping restores eligibility if a slot is free. Pending and accepted offers occupy slots. Candidates within the configured radius (including the boundary) appear once each, nearest first, with rider ID breaking ties. The worker rechecks eligibility under lock before reserving capacity.
 
 ### Reproduce the location benchmark
 
@@ -163,7 +163,7 @@ The example returns HTTP 201 with a generated ID and this shape.
 
 Delivered and cancelled orders are final. Invalid input returns 400, missing or invalid tokens 401, unauthorized actors 403, unknown resources 404 and conflicting transitions or pending payment 409.
 
-Each transition records an event. READY also queues a dispatch job in the same transaction. Delivery and cancellation release reserved capacity. The dispatch worker is pending. The tests use signed payment requests and seed rider offers in a temporary database.
+Each transition records an event. READY also queues a dispatch job in the same transaction. Delivery and cancellation release reserved capacity.
 
 ## Payments
 
@@ -198,6 +198,32 @@ Cancellation remains final. A payment arriving afterward has no effect. If payme
 
 Local setup and CI generate separate secrets. Set the assessment-supplied test value only in the isolated evaluation deployment environment. Keep secrets out of source control, logs and request examples.
 
+## Dispatch
+
+Compose runs the API and worker as separate services built from the same Dockerfile. The worker waits for the migrated queue, then polls every 200 ms while idle. Check `docker compose logs --tail 50 worker` for startup or retry messages. The worker needs the database URL and radius. It does not need JWT or payment secrets. Stop it with `docker compose stop worker` and resume with `docker compose start worker`. Queued jobs survive a restart.
+
+1. Place and pay for an order. Keep the rider's location fresh near the restaurant.
+2. As the restaurant, mark the order ACCEPTED and then READY. The HTTP request queues work. The worker reserves one available slot for the nearest eligible rider and creates a pending offer.
+3. As that rider, call `GET /api/riders/:id/offers`. Only pending, unexpired offers appear. An empty list is `{"offers":[]}`. Example response
+
+```json
+{
+  "offers": [
+    {
+      "offer_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      "order_id": "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb"
+    }
+  ]
+}
+```
+
+4. Send a POST with no body to `/api/riders/:id/offers/:offerId/accept` or `/api/riders/:id/offers/:offerId/reject`. Use the rider's own bearer token and the returned offer ID. HTTP 200 includes both IDs and the offer status ACCEPTED or REJECTED.
+5. An accepted offer assigns the rider. The order remains READY until that rider marks it PICKED_UP, then DELIVERED.
+
+Invalid IDs return 400, missing or invalid credentials 401, unauthorized access 403 and unknown offers 404. An expired, cancelled or already answered offer returns 409. Acceptance requires a fresh location inside the radius and a database time strictly before the 30-second deadline, even if the worker is stopped. Failed eligibility or a late response releases the slot and queues redispatch. The worker also closes unanswered offers at or after expiry.
+
+After rejection or expiry the worker tries the nearest untried eligible rider first. It never repeats a rejected order for that rider. A timed-out rider can be considered again 60 seconds after expiry when no untried candidate qualifies. With nobody available, retries wait 2, 4, 8 and then 15 seconds between attempts while the order remains READY.
+
 ## Verify
 
 With the environment initialized and database running, run the same checks as CI.
@@ -208,6 +234,7 @@ npm run check
 ```
 
 - `npm run check` runs lint, formatting checks, strict type-checking, migration checks, build, Jest, JWT tests, order input and transition tests, payment signature tests and database tests. Use the local Compose server. The database suite creates and removes a temporary database and requires permission to install PostGIS. It also checks CLI provisioning, login, authorization, evaluator flags, generated fixtures, order and payment races, rollback and the local payment helper.
+- `npm run test:dispatch` runs the dispatch suite after a build. It also runs within `npm run check`. It uses a separate temporary PostGIS database, a real 30-second timeout, worker processes, concurrent consumers and competing rider requests.
 - `npm run test:unit` builds and runs configuration and exception tests without a database.
 - `npm run test:integration` starts temporary Node servers on ephemeral loopback ports. Supertest checks real PostGIS readiness, failure behavior, request IDs, log privacy and Swagger. Use a dedicated local test database.
 - `npm run format` writes Prettier changes. `npm run format:check` only checks formatting.

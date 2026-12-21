@@ -44,5 +44,15 @@ services:
       retries: 5
     ports:
       - '127.0.0.1:${PORT:-3000}:3000'
+  worker:
+    build: .
+    command: ['node', 'dist/dispatch/worker.js']
+    init: true
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DISPATCH_RADIUS_METERS: ${DISPATCH_RADIUS_METERS-5000}
+      DATABASE_URL: 'postgresql://tomato:${POSTGRES_PASSWORD:?Set a URL-safe POSTGRES_PASSWORD in .env}@db:5432/tomato'
 volumes:
   pgdata:
