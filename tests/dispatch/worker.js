@@ -14,12 +14,35 @@ export async function until(check, timeout = 10000) {
   assert.fail('Timed out waiting for worker');
 }
 
-export async function withWorker(databaseUrl, check) {
-  const child = fork('dist/dispatch/worker.js', [], {
+function spawnWorker(databaseUrl, script = 'dist/dispatch/worker.js') {
+  return fork(script, [], {
     env: { ...process.env, DATABASE_URL: databaseUrl },
     execArgv: [],
     silent: true,
   });
+}
+
+export async function interrupt(databaseUrl, check, script) {
+  const child = spawnWorker(databaseUrl, script);
+  const exit = once(child, 'exit');
+  let claimed;
+  child.once('message', (id) => {
+    claimed = id;
+  });
+  try {
+    await check(() => claimed);
+    assert.ok(child.kill('SIGKILL'));
+  } finally {
+    if (!child.killed) child.kill('SIGKILL');
+    const [code, signal] = await exit;
+    assert.ok(
+      signal === 'SIGKILL' || (process.platform === 'win32' && code !== 0),
+    );
+  }
+}
+
+export async function withWorker(databaseUrl, check) {
+  const child = spawnWorker(databaseUrl);
   const exit = once(child, 'exit');
   let output = '',
     errors = '';

@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { readSettings } from '../config/settings.js';
 import { Database } from '../database/database.js';
 import { Dispatcher } from './dispatch.js';
+import { repair } from './repair.js';
 
 const database = new Database(readSettings(process.env).databaseUrl);
 const dispatcher = new Dispatcher(database);
@@ -17,6 +18,7 @@ process.once('disconnect', stop);
 async function run() {
   let initialized = false;
   let failures = 0;
+  let nextRepair = 0;
   while (!stopping) {
     try {
       if (!initialized) {
@@ -30,7 +32,16 @@ async function run() {
         initialized = true;
         console.log('Dispatch worker ready');
       }
-      const worked = await dispatcher.processOne();
+      if (Date.now() >= nextRepair) {
+        nextRepair = Date.now() + 15000;
+        try {
+          const restored = await repair(database);
+          if (restored) console.log('Restored dispatch jobs', restored);
+        } catch {
+          console.warn('Dispatch repair failed, retrying on next interval');
+        }
+      }
+      const worked = await dispatcher.processOne(console.warn);
       failures = 0;
       if (!worked) await sleep(200);
     } catch {

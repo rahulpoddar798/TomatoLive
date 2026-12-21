@@ -1,6 +1,6 @@
 # Tomato Live progress
 
-**Phase 7 verified locally and approved for publication.** Phase 6 published at ae51119. [Hosted checks](https://github.com/rahulpoddar798/TomatoLive/actions/runs/50890021786) passed. See [database design](docs/database-design.md) and [Phase 7 results](#phase-7-integration-and-regression-gate).
+**Phase 8 passed locally and publication was approved.** Phase 7 published at ef48193. [Hosted checks](https://github.com/rahulpoddar798/TomatoLive/actions/runs/50894383850) passed. See [database design](docs/database-design.md) and [Phase 8 results](#phase-8-integration-and-regression-gate).
 
 ## Phase 1 • Project foundation
 
@@ -391,3 +391,52 @@ The 16 staged paths matched. git diff --cached --check and the credential scan p
 ### Phase 7 publication
 
 The owner approved the 15 Phase 7 files. Check the staged manifest, whitespace and credential exclusions. Verify the remote main SHA and matching push workflow, including all dispatch tests, regressions and database cleanup.
+
+The 15 staged paths matched. git diff --cached --check and the credential scan passed. git push origin main and git ls-remote confirmed ef4819360c4ca2ada2ab891e02b670a3bae43635. gh run watch 50894383850 --exit-status and gh run view --log verified the same SHA and 12 successful steps including database cleanup in 85 seconds. Jest passed 18/18 and Node passed 9/9. All ten dispatch checks passed including expiry, restart, late acceptance and simultaneous claims, alongside the PostGIS and previous feature suites. No failed or skipped steps. Two esbuild-kit deprecations and the VM modules warning remain. The full suite ran on GitHub and was not repeated locally during publication. The 100-rider simulator remains pending.
+
+## Phase 8 • Concurrency and recovery
+
+### Acceptance checklist
+
+| # | Task | Evidence required before advancing |
+| --- | --- | --- |
+| 1 | Recovery contract | Trace job claims, locks, expiry and retry paths. Confirm repair scope and repeated failure handling with the owner. |
+| 2 | Locking and deadlines | Verify order, offer, slot and heartbeat locks in real PostGIS. Prove acceptance waiting past the deadline fails even if cleanup is delayed. |
+| 3 | Duplicate and stale work | Run competing dispatch and expiry jobs. Verify one reservation and timeline event, no multiplication of retries and no effect on accepted or replacement offers. |
+| 4 | Transaction failure handling | Inject transient conflicts and persistent failures in isolation. Prove full rollback, bounded retries, progress for unrelated orders and eventual recovery. |
+| 5 | Reconciliation | Test missing dispatch and expiry jobs, concurrent repair attempts, scheduled retries, offline assigned riders and terminal orders under the agreed policy. |
+| 6 | Worker crashes | Interrupt a test worker mid-transaction and after commit. Verify restart recovers uncommitted work, preserves committed results and processes overdue offers. |
+| 7 | Race tests | Repeat competing claims and rider actions, including cancellation, pickup and expiry. Assert no double assignment, over-capacity, late acceptance or leaked slot using SQL and HTTP results. |
+| 8 | Documentation | Document failure behavior, operator checks, recovery limits and reproducible tests. Verify examples against the implemented behavior. |
+| Gate | Integration and regression | Run the complete suite and isolated Docker recovery checks. Record outcomes, failures, retries and gaps. Publication and Phase 9 need separate approval. |
+
+### Verification log
+
+- Owner approved starting Phase 8. Task 1 review found the Phase 7 worker claims a due job before locking its order, and transaction rollback restores the job. Offer answers lock the order, offer and slot before using the database clock. Existing tests cover graceful restart and a lock wait past expiry. Code inspection found no missing-job repair, and the worker can repeatedly reclaim a failing first job after rollback. These risks have not yet been reproduced. Await owner decisions on automatic repair and failed-job handling. No runtime changes or application tests during contract review.
+
+- **1 passed.** Owner approved bounded automatic repair at startup and every 15 seconds for missing paid READY dispatch and pending expiry jobs. Preserve scheduled retries and accepted assignments even when offline. Briefly retry transient conflicts, then delay failed jobs with capped backoff and warnings. Never automatically cancel an order. Compared these rules with the existing claim transaction, active indexes and lock order.
+
+- **2 passed.** Incremental tsc and `node --env-file=.env tests/database/verify.js --recovery` passed on isolated PostGIS. NOWAIT returned 55P03 on order, offer and slot while acceptance waited for location. Moving the deadline into the past under order lock yielded 409 and one expiry.
+
+- **3 passed after fix.** `node --env-file=.env tests/database/verify.js --recovery` failed with five deferred jobs instead of one. After guarding retry insertion under the order lock and restoring premature timeouts, incremental tsc and the same suite passed. Five consumers created one retry, one original offer and one replacement. Duplicate expiries and stale jobs left the replacement and acceptance intact.
+
+- **4 passed.** `node --env-file=.env tests/database/verify.js --recovery` reproduced two consecutive failures on the same raw job with a healthy order waiting. Incremental tsc and rerun passed after worker changes. Injected PostgreSQL 40001 rolled back all writes three times, then delayed one job with a sanitized warning. The next order progressed. Injected 40P01 recovered on the next claim with one event. SQLSTATEs were injected by a test trigger, not an actual deadlock.
+
+- **5 passed.** Incremental tsc and `node --env-file=.env tests/database/verify.js --recovery` passed. Five concurrent repairs restored exactly two jobs and another pass inserted zero. Original deadline, future retry, offline acceptance and cancelled order were preserved. A worker restored a missing dispatch on startup and processed an overdue missing timeout during the next 15-second cycle.
+
+- **6 passed.** `node --env-file=.env tests/database/verify.js --recovery` killed an isolated child holding the actual runNext transaction (NOWAIT confirmed the lock), then killed a real worker after its committed reservation. Restart restored progress, with one original creation, one overdue expiry and one replacement. No external worker or shared database was interrupted.
+
+- **7 passed.** Scoped Prettier and ESLint on dispatch and the DB runner passed. `node --env-file=.env tests/database/verify.js --recovery` passed five rounds with five orders, five consumers and three single-slot riders each. The first pass warned about concurrent reads on a single pg client. Replaced those reads with one query and reran cleanly. HTTP races and SQL checks found no double assignment, late acceptance, excess occupancy or slot leaks.
+
+- **8 passed.** Verified README commands against package scripts and worker behavior. Ran both documented queries via `docker compose exec -T db psql -U tomato -d tomato -v ON_ERROR_STOP=1` against local development PostGIS. Zero due groups and zero overdue pending offers. Prettier checks on both documents and `git diff --check` passed.
+
+### Phase 8 integration and regression gate
+
+- **Passed locally.** `npm.cmd run check` exited 0. ESLint, formatting, TypeScript, Drizzle, build, 18 Jest tests, nine Node checks, database integration, dispatch and recovery suites passed. Jest emitted the existing experimental VM modules warning. The dispatch suite exercised a real 30-second deadline. `npm.cmd audit` reported zero vulnerabilities.
+- In a new isolated Compose project, `docker compose up --build -d --wait api` and `docker compose run --rm --no-deps -T api npm run db:migrate` passed. `docker compose create --no-build worker` failed because the new project only had an API image. Retried with `docker compose create --build worker` successfully. A loopback HTTP probe paid an order, marked it READY, removed its sole dispatch job via test SQL and started the worker. Logs confirmed one repair. First offer observed at 2,739 ms including startup, replacement at 2,964 ms after rejection, acceptance took 63 ms. Pickup and delivery passed. Removed only the disposable project, images and volume with `docker compose down --volumes --rmi local`.
+- `git diff --check`, ignored-file checks and local secret scan passed across 13 Phase 8 paths. Changes cover worker, queue, dispatcher, repair, recovery tests and harness, package scripts and documentation. No migration or evaluator interface change. Preserve unrelated local skill files and notes when publishing.
+- No full 100-rider/300-order load test, production deployment, hosted Actions or external publication in this phase gate. Timing is one smoke run. The normal development Compose services were left unchanged. Await approval for commit and push, then verify hosted checks. Phase 9 requires separate approval.
+
+### Phase 8 publication
+
+The owner approved the 13 Phase 8 files. Verify the staged manifest, whitespace and credential exclusions, then confirm the remote main SHA and the matching push workflow including recovery tests, regressions and database cleanup. Phase 9 requires separate approval.

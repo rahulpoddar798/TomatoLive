@@ -9,7 +9,7 @@ import { Database } from '../../dist/database/database.js';
 import { runNext } from '../../dist/dispatch/queue.js';
 import { deliver, success } from '../payments/http.js';
 
-export async function checkDispatch(databaseUrl, db) {
+export async function checkDispatch(databaseUrl, db, recoveryProbe) {
   assert.match(
     (await db.query('select current_database() as name')).rows[0].name,
     /^tomato_check_[a-f0-9]{32}$/,
@@ -70,6 +70,22 @@ export async function checkDispatch(databaseUrl, db) {
       await change(kitchen, id, 'READY');
       return id;
     };
+    if (recoveryProbe) {
+      const { checkRecovery } = await import('./recovery.js');
+      await checkRecovery({
+        databaseUrl,
+        database,
+        db,
+        probe: recoveryProbe,
+        rows,
+        app,
+        kitchen,
+        riders,
+        ready,
+        change,
+      });
+      return;
+    }
     const first = await ready(),
       second = await ready();
     const jobs = () =>

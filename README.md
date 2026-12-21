@@ -235,6 +235,7 @@ npm run check
 
 - `npm run check` runs lint, formatting checks, strict type-checking, migration checks, build, Jest, JWT tests, order input and transition tests, payment signature tests and database tests. Use the local Compose server. The database suite creates and removes a temporary database and requires permission to install PostGIS. It also checks CLI provisioning, login, authorization, evaluator flags, generated fixtures, order and payment races, rollback and the local payment helper.
 - `npm run test:dispatch` runs the dispatch suite after a build. It also runs within `npm run check`. It uses a separate temporary PostGIS database, a real 30-second timeout, worker processes, concurrent consumers and competing rider requests.
+- Run `npm run build` then `npm run test:recovery` on a development server with PostGIS and database creation privileges. This suite also runs in `npm run check`. It injects transaction failures, kills its own test processes and races five consumers in a disposable database. See [dispatch recovery](docs/database-design.md#dispatch-recovery) for operator queries and limits.
 - `npm run test:unit` builds and runs configuration and exception tests without a database.
 - `npm run test:integration` starts temporary Node servers on ephemeral loopback ports. Supertest checks real PostGIS readiness, failure behavior, request IDs, log privacy and Swagger. Use a dedicated local test database.
 - `npm run format` writes Prettier changes. `npm run format:check` only checks formatting.

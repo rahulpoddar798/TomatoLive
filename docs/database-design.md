@@ -72,6 +72,24 @@ Use PostgreSQL READ COMMITTED and Drizzle's transaction callback. Pass the callb
 
 The worker deletes the claimed job in the processing transaction. Failure rolls back the deletion. A successful reservation creates an expiry job using the exact database deadline. Unavailable work gets a new due time and incremented attempt count. Each expiry targets its original offer ID, so a stale job cannot close a replacement. Rider actions lock the order, offer and slot before answering. A failed eligibility check or late response commits release and requeue before reporting a conflict.
 
+## Dispatch recovery
+
+Workers claim due jobs with `FOR UPDATE SKIP LOCKED`, then lock the order. Deleting the job, reserving a slot, recording an event and scheduling follow-up work commit together. Losing the connection before commit restores the job. After commit, a repeated claim observes the current order and offer. An early timeout restores its deadline if needed. Only a pending offer with the matching ID can expire. A late acceptance fails even if the worker is down.
+
+For serialization failures and deadlocks after claim, the worker retries the same job after 25 and 50 ms. Other errors after claim, or exhausted retries, roll back and defer a still-due, unchanged job. Another worker can win the claim during rollback. Delays use the job attempt counter (2, 4, 8, then 15 seconds). Warnings identify the job and delay. No rider availability also increases attempts, so use the logs to distinguish failure from normal waiting. Database outages use a separate worker backoff capped at two seconds.
+
+On startup and every 15 seconds between claims, each worker locks up to 50 eligible orders, skipping busy rows. A fresh snapshot rechecks the missing work. Paid READY orders without an active offer or dispatch job get a dispatch job. Pending offers on paid READY orders without a timeout get one at their original deadline. Existing retries and accepted assignments survive, even if a rider goes offline. The limit bounds repairs per pass. Scans can examine more rows and a backlog can take multiple passes. Persistent failures need operator investigation. Recovery never cancels an order.
+
+Run these read-only queries in PostgreSQL and compare samples across several cycles. If the oldest due time stays fixed or overdue offers accumulate, check `docker compose logs --tail 50 worker`, database connectivity and migration status before restarting the worker. Avoid manually releasing slots or deleting jobs.
+
+```sql
+SELECT kind, count(*) AS due, min(run_at) AS oldest_due, max(attempts) AS max_attempts
+FROM dispatch_jobs WHERE run_at <= statement_timestamp() GROUP BY kind;
+
+SELECT count(*) AS overdue_pending FROM dispatch_offers
+WHERE status = 'PENDING' AND expires_at <= statement_timestamp();
+```
+
 ## Migration workflow
 
 1. Review `DATABASE_URL`. Use a dedicated PostgreSQL database with PostGIS available. Applying the extension needs appropriate privileges on a fresh database. The Compose image includes it.

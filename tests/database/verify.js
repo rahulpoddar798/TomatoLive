@@ -160,9 +160,16 @@ async function verify() {
       );
     }
     migrate();
-    if (process.argv.includes('--dispatch')) {
+    if (
+      process.argv.includes('--dispatch') ||
+      process.argv.includes('--recovery')
+    ) {
       const { checkDispatch } = await import('../dispatch/verify.js');
-      await checkDispatch(server.href, a);
+      await checkDispatch(
+        server.href,
+        a,
+        process.argv.includes('--recovery') ? b : undefined,
+      );
       return;
     }
     if (process.argv.includes('--benchmark-location')) {

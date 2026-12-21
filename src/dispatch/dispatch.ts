@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm';
 import type { Database } from '../database/database.js';
 import { dispatchJobs, orderEvents } from '../database/schema.js';
 import { candidates, radiusMeters } from '../location/availability.js';
-import { runNext, type Tx } from './queue.js';
+import { runNext, recoverableClaim, delaySeconds, type Tx } from './queue.js';
 
 export async function eligible(
   tx: Tx,
@@ -38,8 +38,12 @@ export async function timeline(
 export class Dispatcher {
   private readonly radius = radiusMeters(process.env.DISPATCH_RADIUS_METERS);
   constructor(private readonly database: Database) {}
-  processOne() {
-    return runNext(this.database, async (tx, job, restaurantId) => {
+  processOne(warn?: (message: string) => void) {
+    const handle: Parameters<typeof runNext>[1] = async (
+      tx,
+      job,
+      restaurantId,
+    ) => {
       const { orderId } = job;
       if (job.kind === 'EXPIRE_OFFER') {
         // Timeout jobs can outlive an offer. Never close its replacement.
@@ -50,6 +54,12 @@ export class Dispatcher {
         if (expired.rows.length) {
           await timeline(tx, orderId, 'OFFER_EXPIRED');
           await tx.insert(dispatchJobs).values({ orderId, kind: 'DISPATCH' });
+        } else {
+          await tx.execute(sql`
+ INSERT INTO dispatch_jobs(kind,order_id,offer_id,run_at)
+ SELECT 'EXPIRE_OFFER',order_id,id,expires_at FROM dispatch_offers o
+ WHERE o.order_id=${orderId} AND o.id=${job.offerId} AND status='PENDING'
+ AND NOT EXISTS (SELECT 1 FROM dispatch_jobs WHERE offer_id=o.id)`);
         }
         return;
       }
@@ -59,7 +69,12 @@ export class Dispatcher {
       if (active.rows.length) return;
       const reserved = await this.reserve(tx, orderId, restaurantId);
       if (!reserved) {
-        const seconds = Math.min(15, 2 ** Math.min(4, job.attempts + 1));
+        // The order lock serializes retries. Never lock a sibling job held by another worker.
+        const other = await tx.execute(
+          sql`SELECT 1 FROM dispatch_jobs WHERE order_id=${orderId} AND kind='DISPATCH' LIMIT 1`,
+        );
+        if (other.rows.length) return;
+        const seconds = delaySeconds(job.attempts);
         await tx.insert(dispatchJobs).values({
           orderId,
           kind: 'DISPATCH',
@@ -67,7 +82,10 @@ export class Dispatcher {
           runAt: sql`clock_timestamp()+${seconds}::int*interval '1 second'`,
         });
       }
-    });
+    };
+    return warn
+      ? recoverableClaim(this.database, handle, warn)
+      : runNext(this.database, handle);
   }
 
   private async reserve(tx: Tx, orderId: string, restaurantId: string) {
