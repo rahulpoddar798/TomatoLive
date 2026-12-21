@@ -21,6 +21,9 @@ jobs:
           password=$(openssl rand -hex 24)
           echo "::add-mask::$password"
           echo "POSTGRES_PASSWORD=$password" >> "$GITHUB_ENV"
+          signing_key=$(openssl rand -hex 32)
+          echo "::add-mask::$signing_key"
+          echo "JWT_SECRET=$signing_key" >> "$GITHUB_ENV"
           echo "DATABASE_URL=postgresql://tomato:$password@127.0.0.1:15432/tomato" >> "$GITHUB_ENV"
       - run: docker compose up -d --wait --wait-timeout 180 db
       - run: npm run check

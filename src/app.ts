@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { ConsoleLogger } from '@nestjs/common';
+import { ConsoleLogger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import {
   FastifyAdapter,
@@ -10,6 +10,7 @@ import { LogController } from 'fastify';
 import { ApiExceptionFilter } from './http/api-exception.filter.js';
 import { registerDocs } from './http/docs.js';
 import { AppModule } from './app.module.js';
+import { EvalModule } from './eval/eval.module.js';
 import { readSettings } from './config/settings.js';
 import { DatabaseModule } from './database/database.module.js';
 
@@ -37,12 +38,23 @@ export async function createApp(settings = readSettings(process.env)) {
   const app = await NestFactory.create<NestFastifyApplication>(
     {
       module: AppModule,
-      imports: [DatabaseModule.forRoot(settings.databaseUrl)],
+      imports: [
+        DatabaseModule.forRoot(settings.databaseUrl),
+        ...(process.env.ENABLE_EVAL === 'true' ? [EvalModule] : []),
+      ],
     },
     adapter,
     { logger: new ConsoleLogger({ json: true }) },
   );
   app.useGlobalFilters(new ApiExceptionFilter());
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      forbidUnknownValues: true,
+      validationError: { target: false, value: false },
+    }),
+  );
   registerDocs(app);
   return app;
 }

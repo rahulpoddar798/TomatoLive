@@ -6,6 +6,7 @@ export function registerDocs(app: INestApplication) {
     .setTitle('Tomato Live API')
     .setDescription('Order dispatch and delivery tracking service')
     .setVersion('0.1.0')
+    .addBearerAuth()
     .build();
   SwaggerModule.setup(
     'docs',

@@ -180,6 +180,8 @@ async function verify() {
       'PASS: enums, integrity, history, payments, idempotency, capacity, spatial plan',
     );
     await checkCompetition(a, b);
+    const { checkAuth } = await import('../auth/http.js');
+    await checkAuth(server.href, a);
   } finally {
     await Promise.all([a.end(), b.end()]);
   }

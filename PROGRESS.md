@@ -1,6 +1,6 @@
 # Tomato Live progress
 
-**Phase 2 passed the local gate and publication is approved.** The project development database has three migrations and 13 application tables. See [database design](docs/database-design.md), [Phase 2 results](#phase-2-integration-and-regression-gate) and [hosted checks](https://github.com/rahulpoddar798/TomatoLive/actions/workflows/checks.yml). Phase 3 requires separate approval.
+**Phase 3 verified locally. Publication approved.** Phase 2 published at 4464768. [Hosted checks](https://github.com/rahulpoddar798/TomatoLive/actions/runs/50813787419) passed all 18 Jest tests and the database verifier. See [database design](docs/database-design.md) and [Phase 2 results](#phase-2-integration-and-regression-gate).
 
 ## Phase 1 • Project foundation
 
@@ -154,3 +154,50 @@ The owner approved the 22 reviewed files. Before committing, require a matching 
 
 - The manifest matched all 22 changed paths. The credential scan passed. The first publication run of `npm.cmd run check` stopped at formatting because Prettier included two private handoff documents. Later steps did not run on that attempt. Excluded the local handoff directory from Prettier.
 - The full rerun passed lint, formatting, type checks, migration metadata, build, 18/18 Jest tests and all database probes, including both concurrent conflicts. Hosted results are recorded in the linked workflow history for the pushed commit.
+
+## Phase 3 • Authentication and evaluation actors
+
+### Acceptance checklist
+
+| # | Task | Evidence required before advancing |
+| --- | --- | --- |
+| 1 | JWTs and role claims | Signed tokens for all four schema roles verify. Reject invalid signature, issuer, audience, expiry, role and subject. No embedded signing key. |
+| 2 | Authorization guards | Protected by default. Anonymous access to public health and docs works. Missing or invalid token returns 401, disallowed role 403. |
+| 3 | Ownership | Reject a different rider's ID. Allow self and explicitly authorized admins only. |
+| 4 | Validation and errors | Reject unknown properties, malformed data and invalid nested fields with consistent request IDs and no secrets. |
+| 5 | Login | Existing users authenticate. Incorrect and missing credentials never issue tokens. Verify account creation method agreed with owner. |
+| 6 | Evaluation hook | Flag defaults off. Only when enabled, POST /api/eval/actors returns the exact envelope, including zero counts. No admin fixtures. |
+| 7 | Positions | Generated restaurant and rider points are within the documented distance of near, including at coordinate boundaries. |
+| 8 | Capacity | Each generated rider has exactly the requested positive slot numbers. |
+| 9 | Heartbeats | Persist one current database timestamp per rider. |
+| 10 | Actor tokens | Returned tokens authenticate against persisted actors with correct roles. Verify rollback and repeat runs. |
+| 11 | OpenAPI | Swagger declares bearer auth, protected operations, public exceptions and evaluation request and response fields. |
+| Gate | Regression and integration | Run full checks with real PostGIS, isolated HTTP tests, container checks and audit. Record gaps. Await owner approval. |
+
+### Verification log
+
+- Owner approved email/password login, private account CLI, no public signup, GET /api/auth/me and a rider ID/capacity lookup for self or admins.
+- **1 passed.** Installed jose 6. Incremental tsc and node --test tests/auth/tokens.test.js passed 3/3 including four roles, invalid signing key, expiry, issuer, audience and claims. Renamed the suite to tokens.check.js for separate Node execution outside Jest.
+- **2 passed.** Incremental tsc and Fastify injection verified public health/docs, three unauthorized requests, valid identity and role denial via guard probe. Generated a dedicated random signing secret in the ignored local environment and updated fresh setup and CI.
+- **3 passed.** tsc and Fastify probes returned 403 for unrelated riders and other roles, and 404 for authorized missing IDs. Created a dedicated test DB from template0 and migrated it. Self and admin lookups returned exactly the fixture ID and capacity 2.
+- **4 passed.** Incremental tsc, ValidationPipe checks for valid boundaries, nested fields, unknown keys, counts, capacity and email, and an injected invalid UUID with matching 400 request ID passed.
+- **5 passed.** Compiled the provisioning CLI and login endpoint. Ran four CLI processes with private stdin passwords against the temporary PostGIS database. All four roles authenticated and their JWTs returned the expected identities. Incorrect credentials and missing account returned 401. Missing password and role injection returned 400.
+- **6 passed.** Fastify tests confirmed 404 while disabled and the exact enabled response keys for empty and nonempty requests. Five invalid inputs returned 400 with matching IDs. The temporary DB is isolated from the development stack.
+- **7 passed.** Incremental tsc and PostGIS distance probes checked all generated points in three batches including longitude 180 and latitude -90. All five points per batch were within 500 m.
+- **8 passed.** Incremental tsc plus three rider-only HTTP batches at capacities 1, 2 and 20. SQL verified each rider had exactly slot numbers 1 through capacity.
+- **9 passed.** The location insert uses the schema's clock_timestamp default. A fresh three-rider batch yielded three distinct latest rows, each within the last 60 seconds and no timestamp in the future.
+- **10 passed.** Verified 9 JWT identities against SQL and /api/auth/me. Repeat batch generated distinct IDs. A temporary rejecting constraint in the isolated test DB caused an expected 500 and no additional users. Removed the fault injection constraint.
+- **11 passed.** Compiled and checked Swagger HTML and /docs-json. Both protected paths declare bearer auth. Login and enabled fixture generation are public. Request and response schemas contained the expected fields.
+- Gate attempt 1 ran npm.cmd run check. ESLint passed. Prettier flagged src/auth/provision.ts and src/eval/eval.controller.ts. Later checks did not run due to the formatting failure. Reapplied Prettier --write to both files and verified --check passed.
+
+### Phase 3 integration and regression gate
+
+- **Passed locally.** Retry of npm.cmd run check exited 0. ESLint, Prettier, typecheck, Drizzle metadata and build passed. Jest passed 18/18 across three suites with the experimental VM modules warning. Node token tests passed 3/3. No tests skipped. PostGIS verification passed for clean and repeat migrations, integrity, spatial plan, transaction recovery, active order and slot conflicts, CLI login, access checks, Swagger, flag behavior and atomic actor creation. The injected slot failure produced the expected 500 and rolled back. Removed the separate phase probe database.
+- README documents credentials, private provisioning, auth, fixture limits and the evaluator flag. Prettier --check README.md passed after formatting. An isolated Node probe of scripts/init-env.js verified random key format, separate password, matching URL, default flag and refusal to overwrite. npm.cmd audit found zero known vulnerabilities. Docker actionlint 1.7.7 passed on .github/workflows/checks.yml.
+- docker compose --progress quiet up -d --build --wait --wait-timeout 150 api passed. docker compose ps showed two healthy services. docker compose exec -T api id -u returned 1000. Node fetch received 200 on both probes and both docs URLs, 401 for anonymous /api/auth/me and 404 posting to /api/eval/actors. OpenAPI included auth and rider paths and omitted the disabled hook.
+- git diff --check passed with a working-copy newline warning. The 13 modified and 12 new files cover auth, eval, HTTP setup, tests, dependencies, local and CI configuration and documentation. A literal scan found neither local credential in these files. Local environment and handoff remain ignored.
+- **Gaps.** Password input tested via stdin only. Interactive terminal masking was not manually observed. Enabled evaluator tested in isolation with PostGIS. No hosted Phase 3 run or deployment. One-hour stateless JWTs, 500 m fixture radius, 0–5,000 per role and capacity 1–20 are implementation defaults. Maximum batch load was not benchmarked. Phase 4 requires separate approval.
+
+### Phase 3 publication
+
+The owner approved the 25 reviewed files. Verify the staged manifest, whitespace and credential exclusions before committing. Confirm the remote main SHA matches the new commit and check the push workflow, including database teardown. Phase 4 remains on hold.
