@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import console from 'node:console';
+import { checkPayments, deliver, success } from '../payments/http.js';
 
 export async function checkOrders(app, db, admin) {
   assert.match(
@@ -108,10 +109,14 @@ export async function checkOrders(app, db, admin) {
   assert.equal((await read(customer, 'oops')).statusCode, 400);
   assert.equal((await read(customer, randomUUID())).statusCode, 404);
   const fixture = distinct.json().id;
-  await db.query(
-    "UPDATE orders SET payment_status='SUCCEEDED', status='READY' WHERE id=$1",
-    [fixture],
-  );
+  const change = (actor, status, orderId = id) =>
+    request(actor, base + '/' + orderId + '/status', { status });
+  const pay = async (orderId) => {
+    assert.equal((await deliver(app, success(orderId))).statusCode, 200);
+  };
+  await pay(fixture);
+  for (const status of ['ACCEPTED', 'READY'])
+    assert.equal((await change(kitchen, status, fixture)).statusCode, 200);
   const offer = async (orderId, slot = 1) =>
     db.query(
       'INSERT INTO dispatch_offers(order_id,rider_id,slot_no) VALUES ($1,$2,$3)',
@@ -128,12 +133,6 @@ export async function checkOrders(app, db, admin) {
   assert.equal((await read(rider, fixture)).json().status, 'READY');
   assert.equal((await read(spare, fixture)).statusCode, 403);
   console.log('PASS: read permissions, assignment, invalid and missing IDs');
-  const change = (actor, status, orderId = id) =>
-    request(actor, base + '/' + orderId + '/status', { status });
-  const pay = (orderId) =>
-    db.query("UPDATE orders SET payment_status='SUCCEEDED' WHERE id=$1", [
-      orderId,
-    ]);
   const history = async (orderId) =>
     (
       await db.query(
@@ -177,7 +176,7 @@ export async function checkOrders(app, db, admin) {
     await db.query('ALTER TABLE dispatch_jobs DROP CONSTRAINT fail_ready');
   }
   assert.equal((await read(customer)).json().status, 'ACCEPTED');
-  assert.equal((await history(id)).length, 2);
+  assert.equal((await history(id)).length, 3);
   assert.equal(await jobs(id), 0);
   assert.equal((await change(kitchen, 'READY')).json().status, 'READY');
   assert.equal(await jobs(id), 1);
@@ -196,6 +195,7 @@ export async function checkOrders(app, db, admin) {
     (await history(id)).map((e) => [e.previous_status, e.status, e.actor_id]),
     [
       [null, 'PLACED', customer.id],
+      ['PLACED', 'PLACED', null],
       ['PLACED', 'ACCEPTED', kitchen.id],
       ['ACCEPTED', 'READY', kitchen.id],
       ['READY', 'PICKED_UP', rider.id],
@@ -274,7 +274,7 @@ export async function checkOrders(app, db, admin) {
     change(kitchen, 'ACCEPTED', competing),
   ]);
   assert.deepEqual(codes(decisions), [200, 409]);
-  assert.equal((await history(competing)).length, 2);
+  assert.equal((await history(competing)).length, 3);
   assert.equal(
     (await read(customer, competing)).json().status,
     decisions.find((res) => res.statusCode === 200).json().status,
@@ -291,7 +291,7 @@ export async function checkOrders(app, db, admin) {
     [200, 409, 409, 409, 409],
   );
   assert.equal(await jobs(readyId), 1);
-  assert.equal((await history(readyId)).length, 3);
+  assert.equal((await history(readyId)).length, 4);
   await offer(readyId);
   await assign(readyId);
   const race = await Promise.all([
@@ -303,7 +303,7 @@ export async function checkOrders(app, db, admin) {
     race.map((res) => res.statusCode),
     cancelled ? [200, 403] : [409, 200],
   );
-  assert.equal((await history(readyId)).length, 4);
+  assert.equal((await history(readyId)).length, 5);
   if (!cancelled)
     assert.equal((await change(rider, 'DELIVERED', readyId)).statusCode, 200);
   await closed(readyId, cancelled ? 'CANCELLED' : 'COMPLETED');
@@ -362,4 +362,9 @@ export async function checkOrders(app, db, admin) {
   console.log(
     'PASS: order OpenAPI security, key, bodies, status values and responses',
   );
+  await checkPayments(app, db, {
+    fresh,
+    accept: (orderId) => change(kitchen, 'ACCEPTED', orderId),
+    cancel: (orderId) => change(customer, 'CANCELLED', orderId),
+  });
 }

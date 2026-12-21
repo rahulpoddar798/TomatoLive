@@ -27,6 +27,7 @@ services:
     environment:
       PORT: '3000'
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:?Set PAYMENT_WEBHOOK_SECRET in .env}
       ENABLE_EVAL: ${ENABLE_EVAL:-false}
       DATABASE_URL: 'postgresql://tomato:${POSTGRES_PASSWORD:?Set a URL-safe POSTGRES_PASSWORD in .env}@db:5432/tomato'
     init: true

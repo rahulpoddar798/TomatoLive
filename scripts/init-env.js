@@ -4,6 +4,7 @@ import process from 'node:process';
 
 const template = readFileSync('.env.example', 'utf8');
 const contents = template
+  .replace('REPLACE_WITH_WEBHOOK_HEX', randomBytes(32).toString('hex'))
   .replace('REPLACE_WITH_JWT_HEX', randomBytes(32).toString('hex'))
   .replaceAll('REPLACE_WITH_RANDOM_HEX', randomBytes(24).toString('hex'));
 try {

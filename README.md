@@ -1,6 +1,6 @@
 # Tomato Live
 
-Backend for food order dispatch and live delivery tracking. The NestJS/Fastify server includes health probes, request IDs, logging, OpenAPI, [PostGIS storage and migrations](docs/database-design.md), JWT authentication, evaluation actors and [orders](#orders). [Progress and verification](PROGRESS.md)
+Backend for food order dispatch and live delivery tracking. The NestJS/Fastify server includes health probes, request IDs, logging, OpenAPI, [PostGIS storage and migrations](docs/database-design.md), JWT authentication, evaluation actors, [orders](#orders) and [payments](#payments). [Progress and verification](PROGRESS.md)
 
 ## Start locally
 
@@ -40,18 +40,19 @@ Press Ctrl+C to stop the host process. The app listens on all interfaces for con
 
 ## Settings
 
-| Variable            | Use                                                                                                                    |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `PORT`              | Host HTTP port, default 3000. The Compose API uses port 3000 internally.                                               |
-| `POSTGRES_PORT`     | Host database port, default 15432. If you change it, also update the port in the host URL.                             |
-| `POSTGRES_PASSWORD` | Generated URL-safe local database password. Applied when the database volume is initialized.                           |
-| `DATABASE_URL`      | Required PostgreSQL URL for the host application and integration tests. Compose supplies an internal URL at `db:5432`. |
-| `JWT_SECRET`        | Required signing key. Fresh setup generates 32 random bytes encoded as 64 hexadecimal characters.                      |
-| `ENABLE_EVAL`       | Defaults to false. Only the literal `true` enables public actor generation.                                            |
+| Variable                 | Use                                                                                                                    |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                   | Host HTTP port, default 3000. The Compose API uses port 3000 internally.                                               |
+| `POSTGRES_PORT`          | Host database port, default 15432. If you change it, also update the port in the host URL.                             |
+| `POSTGRES_PASSWORD`      | Generated URL-safe local database password. Applied when the database volume is initialized.                           |
+| `DATABASE_URL`           | Required PostgreSQL URL for the host application and integration tests. Compose supplies an internal URL at `db:5432`. |
+| `JWT_SECRET`             | Required signing key. Fresh setup generates 32 random bytes encoded as 64 hexadecimal characters.                      |
+| `ENABLE_EVAL`            | Defaults to false. Only the literal `true` enables public actor generation.                                            |
+| `PAYMENT_WEBHOOK_SECRET` | Required provider signing secret. Fresh setup generates an independent random value.                                   |
 
 Keep the password and URL consistent. Editing the password in the file does not rotate a database user's password in an existing volume. Shell variables take precedence over the file. Keep the generated file local. For a hosted process, inject a private database URL and the assigned port through the host environment. Use a PostGIS-enabled database.
 
-For an older environment, retain your database settings. Generate a private key locally with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` and add it as `JWT_SECRET` to the ignored `.env`. Restart the host process or run `docker compose up -d --build --wait api` after configuration changes.
+For an older environment, keep existing values. For each missing key (`JWT_SECRET` or `PAYMENT_WEBHOOK_SECRET`), run `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` separately and store the result in the ignored `.env`. Restart the host process or run `docker compose up -d --build --wait api` after configuration changes.
 
 ## Accounts and authentication
 
@@ -134,7 +135,40 @@ The example returns HTTP 201 with a generated ID and this shape.
 
 Delivered and cancelled orders are final. Invalid input returns 400, missing or invalid tokens 401, unauthorized actors 403, unknown resources 404 and conflicting transitions or pending payment 409.
 
-**Phase 4 scope.** Each transition records an event. READY also queues a dispatch job in the same transaction. Delivery and cancellation release reserved capacity. The payment webhook and dispatch worker are pending. The integration suite seeds payment and offer records only in an isolated database to test those transitions. Refunds are outside this phase.
+Each transition records an event. READY also queues a dispatch job in the same transaction. Delivery and cancellation release reserved capacity. The dispatch worker is pending. The tests use signed payment requests and seed rider offers in a temporary database.
+
+## Payments
+
+To simulate a provider locally, create an order and run the following from the host. Replace the example UUID and amount with the returned `id` and `total`. The optional last argument is the provider event ID. Omit it to generate a UUID.
+
+```sh
+npm run payment:send -- bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb 550 evt-001
+```
+
+The helper posts to loopback on `PORT` and prints the result. A successful payment returns HTTP 200 and `{"received":true}`. The order stays PLACED until its restaurant submits `{"status":"ACCEPTED"}`. Repeating the payment returns 409 and the helper exits with a nonzero code.
+
+Providers send `POST /api/payments/webhook` with `Content-Type: application/json` and `X-Signature: t=<unix seconds>,v1=<hex digest>`. Use the literal UTF-8 value of `PAYMENT_WEBHOOK_SECRET` as the HMAC-SHA256 key. Sign the decimal timestamp, a period and the exact request bytes. Changes to whitespace or encoding after signing invalidate the signature. No bearer token is required.
+
+```json
+{
+  "id": "evt-001",
+  "type": "payment.succeeded",
+  "data": { "order_id": "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb", "amount": 550 }
+}
+```
+
+Use a unique event ID of 1–255 characters without whitespace or control characters. The amount must match the order total in integer minor units. Payment success, the provider event and the order history entry commit together.
+
+| HTTP status | Meaning                                                                                |
+| ----------- | -------------------------------------------------------------------------------------- |
+| 400         | Invalid JSON or event fields                                                           |
+| 401         | Missing or invalid signature, or timestamp more than 300 seconds in the past or future |
+| 404         | Unknown order                                                                          |
+| 409         | Reused event ID, already paid order, mismatched amount or cancelled order              |
+
+Cancellation remains final. A payment arriving afterward has no effect. If payment commits first, the usual cancellation rules apply. Refunds and reconciliation are outside this mock provider.
+
+Local setup and CI generate separate secrets. Set the assessment-supplied test value only in the isolated evaluation deployment environment. Keep secrets out of source control, logs and request examples.
 
 ## Verify
 
@@ -145,7 +179,7 @@ npm ci
 npm run check
 ```
 
-- `npm run check` runs lint, formatting checks, strict type-checking, migration checks, build, Jest, JWT tests, order input and transition tests and database tests. Use the local Compose server. The database suite creates and removes a temporary database and requires permission to install PostGIS. It also checks CLI provisioning, login, authorization, evaluator flags, generated fixtures, order races and rollback.
+- `npm run check` runs lint, formatting checks, strict type-checking, migration checks, build, Jest, JWT tests, order input and transition tests, payment signature tests and database tests. Use the local Compose server. The database suite creates and removes a temporary database and requires permission to install PostGIS. It also checks CLI provisioning, login, authorization, evaluator flags, generated fixtures, order and payment races, rollback and the local payment helper.
 - `npm run test:unit` builds and runs configuration and exception tests without a database.
 - `npm run test:integration` starts temporary Node servers on ephemeral loopback ports. Supertest checks real PostGIS readiness, failure behavior, request IDs, log privacy and Swagger. Use a dedicated local test database.
 - `npm run format` writes Prettier changes. `npm run format:check` only checks formatting.

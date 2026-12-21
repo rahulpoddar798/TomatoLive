@@ -44,7 +44,7 @@ export async function createApp(settings = readSettings(process.env)) {
       ],
     },
     adapter,
-    { logger: new ConsoleLogger({ json: true }) },
+    { rawBody: true, logger: new ConsoleLogger({ json: true }) },
   );
   app.useGlobalFilters(new ApiExceptionFilter());
   app.useGlobalPipes(

@@ -24,6 +24,9 @@ jobs:
           signing_key=$(openssl rand -hex 32)
           echo "::add-mask::$signing_key"
           echo "JWT_SECRET=$signing_key" >> "$GITHUB_ENV"
+          webhook_key=$(openssl rand -hex 32)
+          echo "::add-mask::$webhook_key"
+          echo "PAYMENT_WEBHOOK_SECRET=$webhook_key" >> "$GITHUB_ENV"
           echo "DATABASE_URL=postgresql://tomato:$password@127.0.0.1:15432/tomato" >> "$GITHUB_ENV"
       - run: docker compose up -d --wait --wait-timeout 180 db
       - run: npm run check

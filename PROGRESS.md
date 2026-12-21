@@ -1,6 +1,6 @@
 # Tomato Live progress
 
-**Phase 4 verified locally and approved for publication.** Phase 3 published at d72aa21. [Hosted checks](https://github.com/rahulpoddar798/TomatoLive/actions/runs/50819892776) passed. See [database design](docs/database-design.md) and [Phase 4 results](#phase-4-integration-and-regression-gate).
+**Phase 5 verified locally and approved for publication.** Phase 4 published at 490acc3. [Hosted checks](https://github.com/rahulpoddar798/TomatoLive/actions/runs/50826753620) passed. See [database design](docs/database-design.md) and [Phase 5 results](#phase-5-integration-and-regression-gate).
 
 ## Phase 1 • Project foundation
 
@@ -246,3 +246,44 @@ The 25 staged paths matched. git diff --cached --check and the credential scan p
 ### Phase 4 publication
 
 The owner approved the 14 reviewed files. Check the staged paths, whitespace and credential exclusions before committing. Verify that remote main and the push workflow match the commit. Confirm the hosted order tests, regressions and database teardown before reporting results.
+
+The staged manifest, git diff --cached --check and credential scan passed. git push origin main succeeded. git ls-remote confirmed 490acc34c6cec909bb9bb06d8836524a422960dc. gh run watch 50826753620 --exit-status and gh run view --log verified the matching push run. All 12 steps passed, including database cleanup. The job took 42 seconds. Jest passed 18/18 and Node passed 6/6 including 288 transition cases. PostGIS, auth, rollback, order access, replay, lifecycle, concurrency and OpenAPI checks passed. No failures or skipped steps. Two esbuild-kit deprecation warnings and the experimental VM modules warning remain. The previously verified local suite was not repeated during publication.
+
+## Phase 5 • Payments
+
+### Acceptance checklist
+
+| # | Task | Evidence required before advancing |
+| --- | --- | --- |
+| 1 | Webhook contract | Compare the brief, existing order rules and schema. Confirm timestamp tolerance, replay responses and cancellation behavior with the owner. |
+| 2 | Configuration and raw body | Use a dedicated environment secret. Verify local and CI setup, missing configuration behavior and exact byte preservation including whitespace and UTF-8. Keep credentials out of source and logs. |
+| 3 | Signature and timestamp | Verify X-Signature against the timestamp, dot and original bytes using HMAC-SHA256 and constant-time comparison. Test malformed, missing, forged, altered, stale, future and boundary cases. |
+| 4 | Endpoint and validation | POST /api/payments/webhook uses provider authentication without a user JWT. Check event ID, payment.succeeded, order UUID and integer amount. Verify error shape and no writes on invalid requests. |
+| 5 | Transaction and replay | Lock the order, check status and total, enforce unique event ID and one success per order. Persist payment and history atomically. Prove rollback and unchanged state on rejection. |
+| 6 | Order integration and races | Verify acceptance fails before payment and succeeds only with a separate restaurant action afterward. Race duplicate IDs, separate IDs, acceptance and cancellation. Inspect persisted counts and state. |
+| 7 | Signing helper and documentation | Exercise the signed example against real HTTP. Verify OpenAPI, README and separation of local, CI and evaluator secrets. |
+| Gate | Integration and regression | Run full checks, Docker smoke tests and credential checks. Record failures, retries, omissions and remaining gaps. Publication and Phase 6 require separate approval. |
+
+### Verification log
+
+- Owner approved starting Phase 5. Task 1 review confirmed integer minor units, explicit restaurant acceptance, the order lock, paid_before_acceptance, provider event primary key, one_successful_payment and payment_order_amount. The current API needs raw body capture. Await owner decisions on the timestamp window, response codes and late payments. No runtime tests run during contract review.
+- **1 passed.** Owner approved both recommendations. Accept signatures within ±300 seconds inclusive. Use 401 for missing, malformed, invalid or stale signatures, 400 for invalid payload, 404 for unknown order and 409 for mismatched amount, duplicate provider ID, second success or payment after cancellation. Success returns 200 with the order still PLACED pending explicit restaurant acceptance. Preserve existing cancellation rules if payment wins. No refunds or reconciliation. Schema and brief review above confirms compatibility.
+- **2 passed.** Added an independent randomly generated PAYMENT_WEBHOOK_SECRET to ignored .env. Strict incremental tsc and node --env-file=.env --input-type=module checks verified fresh init, no overwrite, missing/blank/placeholder secret rejection and exact raw bytes including UTF-8, spaces and CRLF on a deliberately invalid login (400). docker compose config --quiet and actionlint 1.7.7 passed. CI masks a separate random key. Hosted execution awaits publication.
+- **3 passed.** Strict incremental tsc and node --test tests/payments/signature.check.js passed 3/3. Verified exact raw bytes, inclusive ±300 seconds, rejection at ±301 seconds, missing keys, wrong key, altered timestamp/body, malformed hex, repeated headers and wrong signature version.
+- **4 passed.** Incremental tsc and node --env-file=.env tests/database/verify.js passed twice, including the added malformed JSON case. Fastify rejected invalid signatures with 401 and invalid fields or JSON with 400, returned matching request IDs and preserved the pending order with no payment rows. Correctly signed UTF-8 and CRLF input without a JWT reached the temporary 503 handler. Successful persistence follows in task 5.
+- **5 passed.** Strict incremental tsc and node --env-file=.env tests/database/verify.js passed. Verified 404 unknown order, 409 mismatched amount, injected 500 on the final history write with full rollback, successful retry, one system history entry, payment SUCCEEDED while PLACED, and 409 with unchanged state for repeated delivery, second payment and ID reuse across orders.
+- **6 passed.** node --env-file=.env tests/database/verify.js passed after switching order lifecycle tests from SQL payment fixtures to signed webhook requests. Eight concurrent duplicates and eight distinct events targeting one order each produced one 200 and seven 409s. One event ID across two orders paid exactly one. Verified acceptance history after payment, cancellation ordering, rejection of late payments, SQL counts and all prior order tests. Rider assignments still use isolated fixtures.
+- **7 passed.** Strict incremental tsc and node --env-file=.env tests/database/verify.js passed. Verified Swagger request schema, required X-Signature, no bearer requirement and documented responses. scripts/send-payment.js paid a real loopback HTTP order on the isolated server. A Node ValidationPipe probe checked the README JSON and matching CLI arguments. No deployment credentials published.
+
+### Phase 5 integration and regression gate
+
+- Gate attempt 1 ran npm.cmd run check. ESLint reported no-undef for fetch and AbortSignal in scripts/send-payment.js. Formatting, type, migration, build, Jest, Node and database checks were skipped by the failed lint step. Qualified both Node globals through globalThis and retried.
+- Gate retry npm.cmd run check exited 0. ESLint, formatting, type checks, migration checks and build passed. Jest passed 18/18 with the existing VM modules warning. Node tests passed 9/9, including all 288 order transition cases. No skipped tests. PostGIS checks passed for migration, constraints, rollback, order and payment concurrency, auth, Swagger and the signed CLI. npm.cmd audit reported zero known vulnerabilities.
+- docker compose --progress quiet up -d --build --wait --wait-timeout 150 api passed. Both services healthy, API UID 1000. docker compose run --rm --no-deps -T api node --input-type=module verified an isolated real HTTP order, unpaid acceptance 409, altered bytes 401, signed payment 200, replay 409, unchanged PLACED and explicit acceptance 200. Temporary database removed.
+- Node fetch verified both health endpoints and both docs URLs returned 200, invalid signature 401 and disabled evaluation hook 404. docker compose logs --tail 60 api included the route without the test header or body markers. git diff --check passed and a literal scan found no local credentials or evaluator secret prefix in the proposed files.
+- **All seven tasks passed locally.** Ten modified files cover configuration, CI, setup, order integration and documentation. Eight new files implement and test payments and the signing helper. No new dependencies or schema changes. Event IDs allow 1–255 characters excluding whitespace and control characters. The helper targets loopback only.
+- **Gaps.** Hosted checks await publication. No deployment or assessment secret configuration was performed. Refunds and reconciliation remain outside the mock workflow. Assignment fixtures remain until dispatch. Phase 6 requires separate approval.
+
+### Phase 5 publication
+
+The owner approved the 18 Phase 5 files. Require a matching staged manifest, clean whitespace and credential checks, matching remote SHA and successful hosted checks including payment races and database cleanup. The pre-publication rerun of node --test tests/payments/signature.check.js passed 3/3.
