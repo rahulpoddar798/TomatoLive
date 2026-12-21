@@ -1,8 +1,12 @@
 import { Logger, OnApplicationShutdown } from '@nestjs/common';
 import { Pool } from 'pg';
+import { drizzle, NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { sql } from 'drizzle-orm';
+import * as schema from './schema.js';
 
 export class Database implements OnApplicationShutdown {
   private readonly pool: Pool;
+  readonly db: NodePgDatabase<typeof schema>;
 
   constructor(databaseUrl: string) {
     this.pool = new Pool({
@@ -11,6 +15,7 @@ export class Database implements OnApplicationShutdown {
       query_timeout: 3000,
       max: 10,
     });
+    this.db = drizzle(this.pool, { schema });
     // Idle connections can disappear when the server restarts.
     this.pool.on('error', () =>
       Logger.warn('Idle connection lost', 'Database'),
@@ -18,7 +23,7 @@ export class Database implements OnApplicationShutdown {
   }
 
   async checkSpatialConnection(): Promise<void> {
-    await this.pool.query('SELECT PostGIS_Version()');
+    await this.db.execute(sql`SELECT PostGIS_Version()`);
   }
 
   async onApplicationShutdown(): Promise<void> {

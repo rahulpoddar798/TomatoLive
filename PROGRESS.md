@@ -1,14 +1,16 @@
 # Tomato Live progress
 
+**Phase 2 passed the local gate and publication is approved.** The project development database has three migrations and 13 application tables. See [database design](docs/database-design.md), [Phase 2 results](#phase-2-integration-and-regression-gate) and [hosted checks](https://github.com/rahulpoddar798/TomatoLive/actions/workflows/checks.yml). Phase 3 requires separate approval.
+
 ## Phase 1 • Project foundation
 
-**Local verification passed on 2026-12-21. Phase 1 publication is approved. Phase 2 is on hold.**
+**Phase 1 published.** [Hosted checks](https://github.com/rahulpoddar798/TomatoLive/actions/runs/50793679537) passed on 2c29e3b. All 18 tests passed with no skipped steps. Phase 2 was approved.
 
 All 19 tasks have local implementations or decisions recorded. The [Foundation checks runs](https://github.com/rahulpoddar798/TomatoLive/actions/workflows/checks.yml) record hosted results for each push. The official brief unlock time remains independently unverified.
 
 The [API documentation](http://127.0.0.1:3000/docs) and [readiness probe](http://127.0.0.1:3000/health/ready) are available while the local stack is running. See [setup instructions](README.md).
 
-Work on one task at a time. Record criteria before implementation, then log checks, failures, reruns and skips. Resolve blockers with the project owner. Check integration and regressions at the phase gate and wait for approval before Phase 2.
+Work on one task at a time. Record criteria before implementation, then log checks, failures, reruns and skips. Resolve blockers with the project owner. Check integration and regressions at the phase gate and await approval before each new phase.
 
 ### Acceptance checklist
 
@@ -95,3 +97,60 @@ Checks describe local results unless marked otherwise. A pending check has not p
 1. Confirm the existing repository and local identity. GitHub reported the intended public repository was empty. Both author and committer resolved to the owner's GitHub username and noreply address via this repository's local Git configuration.
 2. Verify that the commit contains only the 32 reviewed files. Exclude local credentials, dependencies and compiled output. Confirm the remote main branch matches the local commit after a normal push.
 3. Check the push-triggered Foundation checks job for the same commit. Verify database startup, lint, formatting, type-checking, build, test totals and teardown in the hosted logs. Report failures or skipped steps before starting another phase.
+
+## Phase 2 • Database architecture
+
+### Acceptance checklist
+
+Use an isolated PostGIS instance. Each incremental schema probe must compile and run against PostgreSQL before the next task. Keep earlier checks as regression tests at the gate.
+
+| # | Task | Pass condition |
+| --- | --- | --- |
+| 1 | Drizzle ORM | The Nest provider uses the existing pool and executes a typed query. |
+| 2 | Migrations | Versioned generation and application work. Rerunning the migrator leaves the ledger unchanged. |
+| 3 | Enums | PostgreSQL accepts the planned roles and statuses and rejects unknown values. |
+| 4 | Core entities | Users, restaurants, riders, orders and items persist, with valid amounts, locations and quantities. |
+| 5 | Rider slots | Positive slots uniquely define rider capacity. Duplicates fail. |
+| 6 | Locations | One valid WGS84 point and heartbeat per rider. Updates replace the latest point. |
+| 7 | History and payments | Order events preserve chronology. Payment IDs are unique and amounts checked. |
+| 8 | Idempotency | One record per customer and key, with fingerprint and replay data. |
+| 9 | Dispatch | Offers reference provisioned slots. Due jobs can be claimed and stale timeouts identified. |
+| 10 | Foreign keys | Reject orphaned and mismatched references and verify relationships in the catalog. |
+| 11 | Partial uniqueness | Active orders and slots cannot be allocated twice. Terminal offers free capacity. |
+| 12 | Spatial indexes | Verify radius, ordering, offline filtering and index use with representative data. |
+| 13 | Transactions | Document locking, retries and rollback. Verify two sessions cannot claim the same locked job. |
+| 14 | ER diagram | Document every table and relationship, migrations, operations and assumptions. |
+| Gate | Integration | Migrate a blank DB, repeat without drift, verify integrity and regressions, report failures and omissions. |
+
+### Verification log
+
+- **1 passed.** Installed drizzle-orm 0.45.4. npm run build succeeded. A Nest provider probe reached the separate PostGIS instance on port 15433, ran PostGIS_Version() and returned the expected integer 42 via Drizzle. App shutdown closed the existing pool.
+- **2 passed.** Drizzle Kit generated 0000_postgis. Built and ran the session-locked migrator twice on a database created from template0. Both runs returned ledger count 1 and PostGIS 3.5. drizzle-kit check passed. npm warned about deprecated esbuild-kit dependencies.
+- **3 passed.** Compiled all six enums, generated disposable SQL and ran it inside a rolled-back PostgreSQL transaction. Six valid casts succeeded and an unknown status failed with 22P02 as expected. Subsequent schema probes repeat prior assertions.
+- **4 passed after correction.** Five core tables accepted the fixtures and rejected negative totals, zero quantity, unpaid acceptance and invalid latitude. Generated geometry(point) lacked SRID enforcement. Added a WGS84 constructor, explicit checks and a 3857 rejection test. Recompiled and repeated the probes successfully. npm audit showed 4 moderate entries in Drizzle Kit's legacy esbuild chain. npm install and update retained the old version. Reinstalling Kit after a scoped override resolved it. npm ls esbuild and npm audit passed with zero findings. Upstream loader deprecation warnings remain.
+- **5 passed.** Provisioned two slots for one rider and one for a second. Duplicate rider/slot failed with 23505 and zero slot with 23514. Prior assertions passed.
+- **6 passed.** Two pings upserted into one row with the newest longitude and server timestamp. Out-of-range longitude failed valid_position. Compilation and cumulative SQL tests passed.
+- **7 passed.** Timeline ordering by timestamp and identity was verified. Update/delete attempts raised 55000, duplicate provider event raised 23505 and incorrect payment amount raised 23503. An evidence record was accepted. All earlier checks passed again.
+- **8 passed.** Two customers reused the same key. Duplicate within one customer failed customer_key and mismatched order ownership failed idempotency_owner. Prior checks passed.
+- **9 passed.** A provisioned slot accepted a pending offer with exactly 30 seconds between timestamps. Claimed a due dispatch job. Invalid acceptance at the deadline, missing expiry offer and expiry for another order all failed as intended.
+- **10 passed.** Catalog query found all 16 validated foreign keys. Wrong role, nonexistent restaurant, unknown slot, deleting a referenced slot and orphaned location all raised foreign key violations.
+- **11 passed.** One accepted and one pending offer occupied the two slots. A second active order allocation and a second active slot allocation each failed with their named unique constraints for both pending and accepted states. Completion and rejection allowed reuse. A different payment event ID for a second success also failed.
+- **12 passed.** Generated 3,002 locations. A 120 m radius returned the expected two in distance order. A rider at exactly 60 seconds was excluded. EXPLAIN used rider_position_gist with the normal planner. Generated foundation and append-only history migrations, applied them after the extension to phase2_blank and reran all SQL probes. Three ledger entries verified.
+- **13 passed.** Documented lock order, deadlines, transaction boundaries and retries. npm build output ran the database verifier against a fresh temporary database. Two migration passes produced identical ledgers. Drizzle point round-trip succeeded. A locked job was invisible to a second claim and became available after rollback. pg_blocking_pids confirmed real overlap in two additional sessions competing for order and slot. Each losing insert failed 23505 on the intended index. The temporary database was removed.
+- **14 passed.** Compared all diagram edges to the generated SQL. All 13 application tables and 16 foreign keys matched, including the optional actor and expiry relationships. README now includes host and container migration commands. The gate will exercise those commands.
+
+### Phase 2 integration and regression gate
+
+- **First run failed** at lint with four no-undef errors for console in the database verifier. Imported node:console explicitly. Subsequent steps did not run.
+- **Second run** passed lint, formatting, type-checking, migration journal check, build and 13 unit tests. The shared HTTP fixture exceeded its 12 s startup timeout during the Docker build and all 5 integration tests failed. Remaining checks did not run. A separate process took 9.9 s to listen. Allowed 45 s for child startup with an additional 15 s only on the two tests/hooks that start processes. No production or normal HTTP deadline changed. The Docker build itself passed.
+- **Final Windows run passed.** npm run check completed all static checks, build, 18/18 Jest tests, fresh database migration and rerun, SQL integrity and spatial plan assertions, Drizzle coordinate round trip, job rollback and two competing allocation tests. npm run db:generate reported no schema changes. npm audit returned zero findings.
+- **Linux run passed.** The Docker build performed npm ci and compiled the app. A separate build-stage container ran npm run check against the isolated PostGIS service. All 18 Jest tests and database probes passed. The Node VM Modules warning remains.
+- **Migration and smoke checks passed.** Two host executions and a container migration left exactly three ledger rows on the isolated server. Both health endpoints, Swagger and OpenAPI returned 200. After confirming the project development database contained only the PostGIS catalog in public, applied all three migrations to it. Verified 13 application tables, zero fixture users and all four HTTP probes. Removed the temporary Compose containers, volume, network and temporary image tags. Both local development services remain healthy.
+- **Not run.** Phase 2 hosted Actions awaits a push. No hosted database changes, endpoint-level dispatch race tests or city-scale benchmarks were performed. These are outside the local schema gate.
+
+### Phase 2 publication
+
+The owner approved the 22 reviewed files. Before committing, require a matching manifest, no credentials or generated output in the index, and a passing local check. After the push, verify the remote commit and the corresponding hosted workflow including database assertions and teardown. Report the results before requesting Phase 3 approval.
+
+- The manifest matched all 22 changed paths. The credential scan passed. The first publication run of `npm.cmd run check` stopped at formatting because Prettier included two private handoff documents. Later steps did not run on that attempt. Excluded the local handoff directory from Prettier.
+- The full rerun passed lint, formatting, type checks, migration metadata, build, 18/18 Jest tests and all database probes, including both concurrent conflicts. Hosted results are recorded in the linked workflow history for the pushed commit.

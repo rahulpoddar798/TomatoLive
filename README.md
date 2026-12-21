@@ -1,6 +1,6 @@
 # Tomato Live
 
-Backend for food order dispatch and live delivery tracking. Phase 1 provides the NestJS/Fastify server, PostgreSQL with PostGIS, health probes, request IDs, logging, and OpenAPI. Domain endpoints are planned for later phases. [Progress and verification](PROGRESS.md)
+Backend for food order dispatch and live delivery tracking. Phase 1 provides the NestJS/Fastify server, PostgreSQL with PostGIS, health probes, request IDs, logging, and OpenAPI. Phase 2 adds the [database design and migration workflow](docs/database-design.md). Domain endpoints are planned for later phases. [Progress and verification](PROGRESS.md)
 
 ## Start locally
 
@@ -9,6 +9,7 @@ Use Node.js 22.20.0, npm 11.14.1 and Docker with Linux containers and Compose v2
 ```sh
 npm run env:init
 docker compose up --build -d --wait
+docker compose run --rm api npm run db:migrate
 docker compose ps
 ```
 
@@ -31,6 +32,7 @@ If you already started both containers, stop the API with `docker compose stop a
 docker compose up -d --wait db
 npm ci
 npm run build
+npm run db:migrate
 npm start
 ```
 
@@ -56,11 +58,11 @@ npm ci
 npm run check
 ```
 
-- `npm run check` runs lint, formatting checks, strict type-checking, build and tests.
+- `npm run check` runs lint, formatting checks, strict type-checking, migration checks, build, Jest and database tests. Use the local Compose server. The database suite creates and removes a temporary database and requires permission to install PostGIS.
 - `npm run test:unit` builds and runs configuration and exception tests without a database.
 - `npm run test:integration` starts temporary Node servers on ephemeral loopback ports. Supertest checks real PostGIS readiness, failure behavior, request IDs, log privacy and Swagger. Use a dedicated local test database.
 - `npm run format` writes Prettier changes. `npm run format:check` only checks formatting.
 
-Jest runs with Node's experimental VM modules option for ES modules. The test server runs in a separate Node process to match production module loading. The Jest-only overrides in the package manifest avoid affected transitive versions of glob and minimatch. Re-evaluate them when upgrading Jest.
+Jest runs with Node's experimental VM modules option for ES modules. The test server runs in a separate Node process to match production module loading. The Jest-only overrides in the package manifest avoid affected transitive versions of glob and minimatch. Drizzle Kit also has a scoped esbuild override for its legacy loader. Re-evaluate overrides when upgrading the tools.
 
 The [GitHub workflow](.github/workflows/checks.yml) runs on pushes and pull requests. It creates a temporary database password per runner and starts PostGIS using Compose.

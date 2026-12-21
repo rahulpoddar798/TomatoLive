@@ -13,6 +13,7 @@ FROM base AS runtime
 ENV NODE_ENV=production
 RUN npm ci --omit=dev --no-fund --no-audit && npm cache clean --force
 COPY --from=build /app/dist ./dist
+COPY migrations ./migrations
 USER node
 EXPOSE 3000
 CMD ["node", "dist/main.js"]

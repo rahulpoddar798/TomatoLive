@@ -8,6 +8,10 @@ import request from 'supertest';
 let server;
 let http;
 
+// Cold Node imports can be slow on Windows. Keep ordinary HTTP test timeouts unchanged.
+const startupTimeout = 45_000;
+const bootTestTimeout = startupTimeout + 15_000;
+
 // Run Nest in the same Node runtime as production, outside Jest's VM.
 async function startServer(unavailable = false) {
   const child = fork(
@@ -25,7 +29,7 @@ async function startServer(unavailable = false) {
     const timer = setTimeout(() => {
       child.kill();
       reject(new Error('HTTP server startup timed out'));
-    }, 12000);
+    }, startupTimeout);
     child.once('message', (address) => {
       clearTimeout(timer);
       resolve(address);
@@ -50,7 +54,7 @@ async function startServer(unavailable = false) {
 beforeAll(async () => {
   server = await startServer();
   http = server.client;
-});
+}, bootTestTimeout);
 
 afterAll(async () => {
   await server?.close();
@@ -60,46 +64,50 @@ it('checks PostGIS readiness over HTTP', async () => {
   await http.get('/health/ready').expect(200, { status: 'ready' });
 });
 
-it('keeps liveness independent when the database is unreachable and correlates safe logs', async () => {
-  const isolated = await startServer(true);
-  let response, logs;
-  try {
-    await isolated.client
-      .get('/health/live')
-      .expect('Cache-Control', 'no-store')
-      .expect(200, { status: 'ok' });
-    response = await isolated.client
-      .get('/health/ready?test=canary')
-      .set('Authorization', 'Bearer canary')
-      .set('Cookie', 'test=canary')
-      .expect(503);
-    expect(response.body).toEqual({
-      error: {
-        code: 'SERVICE_UNAVAILABLE',
-        message: 'Service Unavailable',
-        request_id: response.headers['x-request-id'],
-      },
-    });
-    await isolated.client
-      .post('/missing')
-      .send({ value: 'canary' })
-      .expect(404);
-  } finally {
-    logs = await isolated.close();
-  }
-  expect(logs).not.toContain('canary');
-  const logged = logs
-    .trim()
-    .split(/\r?\n/)
-    .map((line) => JSON.parse(line));
-  expect(logged).toContainEqual(
-    expect.objectContaining({
-      reqId: response.headers['x-request-id'],
-      status: 503,
-      msg: 'request completed',
-    }),
-  );
-});
+it(
+  'keeps liveness independent when the database is unreachable and correlates safe logs',
+  async () => {
+    const isolated = await startServer(true);
+    let response, logs;
+    try {
+      await isolated.client
+        .get('/health/live')
+        .expect('Cache-Control', 'no-store')
+        .expect(200, { status: 'ok' });
+      response = await isolated.client
+        .get('/health/ready?test=canary')
+        .set('Authorization', 'Bearer canary')
+        .set('Cookie', 'test=canary')
+        .expect(503);
+      expect(response.body).toEqual({
+        error: {
+          code: 'SERVICE_UNAVAILABLE',
+          message: 'Service Unavailable',
+          request_id: response.headers['x-request-id'],
+        },
+      });
+      await isolated.client
+        .post('/missing')
+        .send({ value: 'canary' })
+        .expect(404);
+    } finally {
+      logs = await isolated.close();
+    }
+    expect(logs).not.toContain('canary');
+    const logged = logs
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => JSON.parse(line));
+    expect(logged).toContainEqual(
+      expect.objectContaining({
+        reqId: response.headers['x-request-id'],
+        status: 503,
+        msg: 'request completed',
+      }),
+    );
+  },
+  bootTestTimeout,
+);
 
 it('uses fresh IDs for successes and errors, ignoring client-supplied values', async () => {
   const ok = await http
