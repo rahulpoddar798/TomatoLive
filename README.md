@@ -1,6 +1,6 @@
 # Tomato Live
 
-Backend for food order dispatch and live delivery tracking. The NestJS/Fastify server includes health probes, request IDs, logging, OpenAPI, [PostGIS storage and migrations](docs/database-design.md), JWT authentication and evaluation actors. Order processing and dispatch are planned for later phases. [Progress and verification](PROGRESS.md)
+Backend for food order dispatch and live delivery tracking. The NestJS/Fastify server includes health probes, request IDs, logging, OpenAPI, [PostGIS storage and migrations](docs/database-design.md), JWT authentication, evaluation actors and [orders](#orders). [Progress and verification](PROGRESS.md)
 
 ## Start locally
 
@@ -93,6 +93,49 @@ Each count accepts 0–5,000 and capacity accepts 1–20. Each call creates a ne
 }
 ```
 
+## Orders
+
+In [Swagger](http://127.0.0.1:3000/docs), authorize with a customer token. For `POST /api/orders`, set `Idempotency-Key` to a fresh value such as `lunch-001`. Replace the example restaurant ID with a real restaurant ID from provisioning or evaluation.
+
+```json
+{
+  "restaurant_id": "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa",
+  "delivery": { "lat": 12, "lng": 77 },
+  "items": [
+    { "name": "Rice", "quantity": 2, "unit_price": 250 },
+    { "name": "Water", "quantity": 1, "unit_price": 50 }
+  ]
+}
+```
+
+The mock service accepts submitted prices without a menu lookup. It calculates the total in integer minor units, the same unit used for payment amounts. Supply 1–100 items with nonblank names up to 200 characters, positive integer quantities and nonnegative integer prices. Quantities, prices and total must fit a signed 32-bit integer. The total must be positive. Send only the documented fields. Latitude ranges from −90 to 90 and longitude from −180 to 180.
+
+The example returns HTTP 201 with a generated ID and this shape.
+
+```json
+{
+  "id": "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb",
+  "status": "PLACED",
+  "total": 550
+}
+```
+
+- Keys are case-sensitive, scoped to the customer and contain 1–255 visible ASCII characters excluding commas. Reusing a key with the same input returns the original 201 body even after status changes. JSON property order, UUID case and surrounding item name whitespace are normalized. Item order matters. Changed input returns 409.
+- `GET /api/orders/:id` returns the current snapshot with the same fields. Access is limited to the customer, restaurant, currently assigned rider and admins.
+- `POST /api/orders/:id/status` accepts a JSON body such as `{"status":"CANCELLED"}` and returns the updated snapshot with HTTP 200. To try cancellation locally, use the original customer token and a newly placed order.
+
+| Change                        | Who can perform it                        |
+| ----------------------------- | ----------------------------------------- |
+| PLACED → ACCEPTED             | Order restaurant after successful payment |
+| ACCEPTED → READY              | Order restaurant                          |
+| READY → PICKED_UP → DELIVERED | Rider with the accepted offer             |
+| PLACED → CANCELLED            | Order customer, order restaurant or admin |
+| ACCEPTED or READY → CANCELLED | Order restaurant or admin                 |
+
+Delivered and cancelled orders are final. Invalid input returns 400, missing or invalid tokens 401, unauthorized actors 403, unknown resources 404 and conflicting transitions or pending payment 409.
+
+**Phase 4 scope.** Each transition records an event. READY also queues a dispatch job in the same transaction. Delivery and cancellation release reserved capacity. The payment webhook and dispatch worker are pending. The integration suite seeds payment and offer records only in an isolated database to test those transitions. Refunds are outside this phase.
+
 ## Verify
 
 With the environment initialized and database running, run the same checks as CI.
@@ -102,7 +145,7 @@ npm ci
 npm run check
 ```
 
-- `npm run check` runs lint, formatting checks, strict type-checking, migration checks, build, Jest, JWT tests and database tests. Use the local Compose server. The database suite creates and removes a temporary database and requires permission to install PostGIS. It also checks CLI provisioning, login, authorization, evaluator flags, generated fixtures and rollback.
+- `npm run check` runs lint, formatting checks, strict type-checking, migration checks, build, Jest, JWT tests, order input and transition tests and database tests. Use the local Compose server. The database suite creates and removes a temporary database and requires permission to install PostGIS. It also checks CLI provisioning, login, authorization, evaluator flags, generated fixtures, order races and rollback.
 - `npm run test:unit` builds and runs configuration and exception tests without a database.
 - `npm run test:integration` starts temporary Node servers on ephemeral loopback ports. Supertest checks real PostGIS readiness, failure behavior, request IDs, log privacy and Swagger. Use a dedicated local test database.
 - `npm run format` writes Prettier changes. `npm run format:check` only checks formatting.

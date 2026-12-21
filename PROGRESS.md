@@ -1,6 +1,6 @@
 # Tomato Live progress
 
-**Phase 3 verified locally. Publication approved.** Phase 2 published at 4464768. [Hosted checks](https://github.com/rahulpoddar798/TomatoLive/actions/runs/50813787419) passed all 18 Jest tests and the database verifier. See [database design](docs/database-design.md) and [Phase 2 results](#phase-2-integration-and-regression-gate).
+**Phase 4 verified locally and approved for publication.** Phase 3 published at d72aa21. [Hosted checks](https://github.com/rahulpoddar798/TomatoLive/actions/runs/50819892776) passed. See [database design](docs/database-design.md) and [Phase 4 results](#phase-4-integration-and-regression-gate).
 
 ## Phase 1 • Project foundation
 
@@ -201,3 +201,48 @@ The owner approved the 22 reviewed files. Before committing, require a matching 
 ### Phase 3 publication
 
 The owner approved the 25 reviewed files. Verify the staged manifest, whitespace and credential exclusions before committing. Confirm the remote main SHA matches the new commit and check the push workflow, including database teardown. Phase 4 remains on hold.
+
+The 25 staged paths matched. git diff --cached --check and the credential scan passed. git push origin main succeeded and git ls-remote confirmed d72aa21. gh run watch 50819892776 --exit-status and gh run view --log confirmed 12 successful steps, no failures or skips, 18/18 Jest and 3/3 JWT tests, migrations, spatial and concurrency checks, authentication and fixture integration, rollback and database teardown. The check job took 51 seconds. Two deprecated esbuild-kit packages and experimental Node VM modules produced warnings. The local suite was already verified and was not repeated during publication.
+
+## Phase 4 • Orders
+
+### Acceptance checklist
+
+| # | Task | Evidence required before advancing |
+| --- | --- | --- |
+| 1 | Contract | Record owner decisions on payload, price source, units, roles, payment, cancellation and retries. Compare against brief and schema. |
+| 2 | Validation and totals | Valid input normalizes consistently. Reject invalid keys, coordinates, items, amounts, unknown fields and overflow. Check boundary cases. |
+| 3 | Atomic creation and replay | Only customers create. Persist one order, items, initial event, key and response together. Prove duplicate replay, changed-input conflict, cross-customer isolation and rollback in PostGIS. |
+| 4 | Read access | GET returns top-level id, status and total. Verify ownership, unrelated actors, assignment, missing IDs and invalid IDs. |
+| 5 | Transition policy | Exercise the full transition matrix, payment prerequisite, role checks, cancellation and terminal states. |
+| 6 | Status writes and history | Verify locked state changes, actor timeline, atomic READY job, slot release and rollback. No HTTP dispatch. |
+| 7 | API and concurrency | Exercise the three routes with real tokens and PostGIS. Race identical and conflicting retries and competing status changes. Verify stored counts and history. |
+| 8 | Documentation | Verify OpenAPI auth, headers, bodies, responses and README examples against the implemented contract. |
+| Gate | Integration and regression | Run all checks, verify Compose and report test results, warnings and gaps. Publication and Phase 5 require separate approval. |
+
+### Verification log
+
+- Owner approved starting Phase 4. Task 1 awaits contract confirmation. No implementation tests run yet.
+- **1 passed.** Owner approved all three decisions. Customers submit restaurant_id, delivery coordinates and items with name, quantity and unit_price. Money uses integer minor units throughout. Mock prices come from the request. Compute a positive total. A customer-scoped Idempotency-Key replays the original 201 on normalized retries and conflicts with 409 on a changed request. Customer, restaurant, assigned rider and admin can read. POST status uses {status}. Restaurant accepts after payment and marks READY. Assigned rider picks up and delivers. Customer may cancel only PLACED. Restaurant and admin may cancel before pickup. Release any reservation. Refunds excluded.
+- Compared .tomato-handoff/BRIEF.md, docs/database-design.md and src/database/schema.ts. All required paths and top-level fields fit the existing tables, enums, integer range, customer_key, paid_before_acceptance and active-offer constraints. No schema changes needed. Documentation review only.
+- **2 passed.** docker compose ps initially failed with the engine stopped. docker desktop start --detach and docker compose up -d --wait db restored a healthy PostGIS service. Ran input tests against a temporary tsc --noCheck build while waiting, then strict incremental tsc and node --test tests/orders/input.check.js. Both runs passed 2/2. Checked normalization, key boundaries, nested fields, coordinate bounds, nonnegative prices, positive quantities and totals, int32 max and overflow. No skipped tests.
+- **3 passed.** Strict incremental tsc and node --env-file=.env tests/database/verify.js passed. Verified customer-only POST, 401/403, missing key, unknown restaurant, total 550, 201 replay, 409 mismatch, independent keys by customer and SQL counts. An intentional 500 at the final key insert left no partial rows. Prior DB and auth checks passed.
+- **4 passed.** Incremental tsc and node --env-file=.env tests/database/verify.js passed. Owner, restaurant, admin and accepted rider access verified. Pending and unrelated riders, unrelated customers and restaurants rejected. Checked 401, invalid UUID 400 and missing order 404. Payment and offer fixtures were seeded directly in the isolated DB.
+- **5 passed.** Strict incremental tsc and node --test tests/orders/transitions.check.js passed 1/1. All 288 role, current status, target status and payment combinations matched the approved matrix. The ownership checks on writes follow in task 6.
+- **6 passed.** Incremental tsc and node --env-file=.env tests/database/verify.js passed. Payment and assignment fixtures were seeded in the throwaway DB. Confirmed 409 before payment, role and ownership checks, full lifecycle and five-event actor timeline, original 201 body after delivery, three cancellation paths and slot closure. A forced 500 inserting a READY job rolled status and timeline back. Successful retry inserted one job. No worker or webhook ran.
+- **7 passed.** node --env-file=.env tests/database/verify.js passed. Authenticated Fastify injection with PostGIS verified malformed inputs, ten simultaneous same-key retries returning one order, a competing payload returning 409, no orphan rows, customer cancellation against acceptance, five READY writes producing one event and job, and pickup against cancellation with exactly one winner. This covers order races only. Simulator and worker races belong to later phases.
+- **8 passed.** Incremental tsc and node --env-file=.env tests/database/verify.js verified all three OpenAPI paths, bearer auth, required header, request fields, status enum, responses and error codes. A node --input-type=module probe parsed the README examples through ValidationPipe and normalize and matched the documented PLACED total of 550. Updated the database design money convention.
+- Gate attempt 1 ran npm.cmd run check. ESLint passed, Prettier flagged src/orders/orders.service.ts. Type, migration, build, Jest, Node and DB checks did not run in this attempt. Reformat and retry.
+
+### Phase 4 integration and regression gate
+
+- Reapplied Prettier --write to src/orders/orders.service.ts and verified --check. The full npm.cmd run check retry exited 0. ESLint, formatting, type checks, migration metadata and build passed. Jest passed 18/18 with the existing experimental VM modules warning. Node passed 6/6 including JWTs, order inputs and all 288 transition cases. No skipped tests. The temporary PostGIS suite passed migration, integrity, concurrency, auth, orders, rollback and Swagger checks. npm.cmd audit reported zero known vulnerabilities.
+- git diff --check passed with a local line-ending warning. Credential scan checked all 14 files against the local password, signing key and webhook prefix. The environment and personal handoff remain ignored. No dependencies or migrations added.
+- docker compose --progress quiet up -d --build --wait --wait-timeout 150 api passed. docker compose ps showed healthy API and PostGIS. API user ID 1000. Node fetch verified both health probes and both docs URLs returned 200, all three routes were listed, anonymous creation returned 401 and disabled actor generation returned 404.
+- docker compose run --rm --no-deps -T api node --input-type=module ran a real HTTP test on loopback in a separate container against a freshly migrated temporary database. Verified total 550, unpaid acceptance 409, cancellation, GET current state and original 201 replay. Removed temporary database. Evaluator enabled only in isolated tests.
+- **All eight tasks passed locally.** Six modified files cover setup, documentation and test integration. Eight new files under src/orders and tests/orders implement and verify order handling. Implementation limits include 100 items, 200 characters per name, visible ASCII keys up to 255 characters excluding commas and signed 32-bit totals. Item order is significant.
+- **Gaps.** Prices are supplied by the mock client. Payment success and rider assignments were seeded for isolated lifecycle tests. No real webhook, worker or dispatch load was tested. Phase 5 requires separate approval.
+
+### Phase 4 publication
+
+The owner approved the 14 reviewed files. Check the staged paths, whitespace and credential exclusions before committing. Verify that remote main and the push workflow match the commit. Confirm the hosted order tests, regressions and database teardown before reporting results.
