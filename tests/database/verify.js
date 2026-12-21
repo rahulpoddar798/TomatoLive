@@ -160,6 +160,11 @@ async function verify() {
       );
     }
     migrate();
+    if (process.argv.includes('--benchmark-location')) {
+      const { benchmark } = await import('../location/benchmark.js');
+      await benchmark(server.href, a);
+      return;
+    }
     const ledger = 'SELECT * FROM drizzle.__drizzle_migrations ORDER BY id';
     const applied = (await a.query(ledger)).rows;
     const journal = JSON.parse(

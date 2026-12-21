@@ -5,6 +5,7 @@ import console from 'node:console';
 import process from 'node:process';
 import { createApp } from '../../dist/app.js';
 import { checkOrders } from '../orders/http.js';
+import { checkLocations } from '../location/http.js';
 
 // Run only on the throwaway database created by the database verifier.
 export async function checkAuth(databaseUrl, db) {
@@ -177,6 +178,7 @@ export async function checkAuth(databaseUrl, db) {
     console.log(
       'PASS: CLI login, guards, ownership, validation, flag, fixtures, fresh locations, Swagger and batch rollback',
     );
+    await checkLocations(app, db, data, token);
     await checkOrders(app, db, { ...admin, token });
   } finally {
     await app.close();

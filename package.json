@@ -20,6 +20,7 @@
     "db:check": "drizzle-kit check",
     "db:migrate": "node --env-file-if-exists=.env dist/database/migrate.js",
     "test:db": "npm run build && node --env-file-if-exists=.env tests/database/verify.js",
+    "bench:location": "npm run build && node --env-file-if-exists=.env tests/database/verify.js --benchmark-location",
     "account:create": "node --env-file-if-exists=.env dist/auth/provision.js"
   },
   "dependencies": {

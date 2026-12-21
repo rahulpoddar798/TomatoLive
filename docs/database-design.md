@@ -39,12 +39,24 @@ erDiagram
 Use the schema's `wgs84({lng, lat})` expression for writes. X is longitude and Y is latitude. The generated geometry type alone omits SRID, so checks require 4326 and reject empty or out-of-range points. Upsert by rider ID with a fresh server heartbeat on every ping. The GiST expression index matches the geography cast below. Distances are in meters.
 
 ```sql
-SELECT rider_id
+SELECT rider_id, ST_Distance(position::geography, pickup::geography) AS distance_m
 FROM rider_locations
+JOIN restaurants ON restaurants.id = $1
 WHERE last_seen_at > statement_timestamp() - interval '60 seconds'
-  AND ST_DWithin(position::geography, $1::geography, $2)
-ORDER BY ST_Distance(position::geography, $1::geography), rider_id;
+  AND ST_DWithin(position::geography, pickup::geography, $2 + 0.001)
+  AND ST_Distance(position::geography, pickup::geography) <= $2
+  AND EXISTS (
+    SELECT FROM rider_slots s WHERE s.rider_id = rider_locations.rider_id
+    AND NOT EXISTS (
+      SELECT FROM dispatch_offers o
+      WHERE o.rider_id = s.rider_id AND o.slot_no = s.slot_no
+        AND o.status IN ('PENDING', 'ACCEPTED')
+    )
+  )
+ORDER BY distance_m, rider_id;
 ```
+
+The [candidate query](../src/location/availability.ts) takes a restaurant UUID and a radius in meters. The indexed search adds 1 mm to account for geodesic rounding. The exact distance comparison applies the inclusive configured radius. The slot check returns each rider once. A result is a snapshot and requires a fresh check before reservation. No scheduled offline sweep is needed. Tests inspect the query plan with 3,000 additional distant riders.
 
 This query identifies nearby online riders. Check capacity separately before offering a slot.
 

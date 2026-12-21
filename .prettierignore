@@ -5,3 +5,4 @@ package-lock.json
 PROGRESS.md
 migrations/
 .tomato-handoff/
+.agents/skills/

@@ -1,6 +1,6 @@
 # Tomato Live
 
-Backend for food order dispatch and live delivery tracking. The NestJS/Fastify server includes health probes, request IDs, logging, OpenAPI, [PostGIS storage and migrations](docs/database-design.md), JWT authentication, evaluation actors, [orders](#orders) and [payments](#payments). [Progress and verification](PROGRESS.md)
+Backend for food order dispatch and live delivery tracking. The NestJS/Fastify server includes health probes, request IDs, logging, OpenAPI, [PostGIS storage and migrations](docs/database-design.md), JWT authentication, evaluation actors, [rider location](#rider-location), [orders](#orders) and [payments](#payments). [Progress and verification](PROGRESS.md)
 
 ## Start locally
 
@@ -49,6 +49,7 @@ Press Ctrl+C to stop the host process. The app listens on all interfaces for con
 | `JWT_SECRET`             | Required signing key. Fresh setup generates 32 random bytes encoded as 64 hexadecimal characters.                      |
 | `ENABLE_EVAL`            | Defaults to false. Only the literal `true` enables public actor generation.                                            |
 | `PAYMENT_WEBHOOK_SECRET` | Required provider signing secret. Fresh setup generates an independent random value.                                   |
+| `DISPATCH_RADIUS_METERS` | Positive integer search radius around the restaurant, default 5000. Restart the API after changing it.                 |
 
 Keep the password and URL consistent. Editing the password in the file does not rotate a database user's password in an existing volume. Shell variables take precedence over the file. Keep the generated file local. For a hosted process, inject a private database URL and the assigned port through the host environment. Use a PostGIS-enabled database.
 
@@ -93,6 +94,33 @@ Each count accepts 0–5,000 and capacity accepts 1–20. Each call creates a ne
   "customers": [{ "id": "<uuid>", "token": "<jwt>" }]
 }
 ```
+
+## Rider location
+
+Authorize in [Swagger](http://127.0.0.1:3000/docs) with a rider token and use that rider's UUID for `POST /api/riders/:id/location`. Send a JSON ping every five seconds. Only numeric WGS84 latitude (−90 to 90) and longitude (−180 to 180) are accepted.
+
+```json
+{ "lat": 12.97, "lng": 77.59 }
+```
+
+HTTP 200 returns the rider ID and database heartbeat in UTC. Example response
+
+```json
+{
+  "rider_id": "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa",
+  "last_seen_at": "2026-12-21T12:00:00.000Z"
+}
+```
+
+Invalid coordinates, client timestamps, extra fields or malformed IDs return 400. Missing or invalid JWTs return 401. Other riders and all other roles, including admins, receive 403. A missing rider profile returns 404.
+
+Each ping replaces one latest position. At 60 seconds without an update a rider drops out of the internal search. A fresh ping restores eligibility if a slot is free. Pending and accepted offers occupy slots. Candidates within the configured radius (including the boundary) appear once each, nearest first, with rider ID breaking ties. The search neither exposes rider locations publicly nor reserves capacity. The dispatch worker will recheck eligibility under lock.
+
+### Reproduce the location benchmark
+
+With local Compose PostGIS running and host dependencies installed, run `npm run bench:location`. It creates a temporary database, runs the API on an ephemeral loopback port with evaluation enabled for that process, then removes the database. It needs the same database privileges as the integration suite.
+
+The test staggers 100 riders over five seconds for six rounds. It reports HTTP latency including authentication and database writes, errors, elapsed time and the final row count. A local Windows run with Docker PostGIS completed 600 requests in 29.959 seconds with zero errors and 100 latest rows. Median latency was 7.62 ms, p95 was 12.74 ms and p99 was 133.91 ms. The local p95 target is under 200 ms. This test excludes production network latency and simultaneous dispatch traffic.
 
 ## Orders
 

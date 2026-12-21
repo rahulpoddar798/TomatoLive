@@ -1,6 +1,6 @@
 # Tomato Live progress
 
-**Phase 5 verified locally and approved for publication.** Phase 4 published at 490acc3. [Hosted checks](https://github.com/rahulpoddar798/TomatoLive/actions/runs/50826753620) passed. See [database design](docs/database-design.md) and [Phase 5 results](#phase-5-integration-and-regression-gate).
+**Phase 6 verified locally and approved for publication.** Phase 5 published at 3f4fc56. [Hosted checks](https://github.com/rahulpoddar798/TomatoLive/actions/runs/50886028880) passed. See [database design](docs/database-design.md) and [Phase 6 results](#phase-6-integration-and-regression-gate).
 
 ## Phase 1 • Project foundation
 
@@ -287,3 +287,54 @@ The staged manifest, git diff --cached --check and credential scan passed. git p
 ### Phase 5 publication
 
 The owner approved the 18 Phase 5 files. Require a matching staged manifest, clean whitespace and credential checks, matching remote SHA and successful hosted checks including payment races and database cleanup. The pre-publication rerun of node --test tests/payments/signature.check.js passed 3/3.
+
+The 18 staged files matched. git diff --cached --check and the credential scan passed. git push origin main and git ls-remote confirmed 3f4fc569bf33ec7819c6d4abd52d8a9ec54bef3d. gh run watch 50886028880 --exit-status and gh run view --log verified the same SHA and all 12 steps including teardown in 61 seconds. Jest passed 18/18 and Node passed 9/9. PostGIS, signature validation, rollback, replay, concurrent payments, order integration, OpenAPI and the signing helper passed. No failed or skipped steps. Two esbuild-kit deprecation warnings and the VM modules warning remain. The full suite ran on GitHub and was not repeated locally during publication.
+
+## Phase 6 • Rider location
+
+### Acceptance checklist
+
+| # | Task | Evidence required before advancing |
+| --- | --- | --- |
+| 1 | Contract | Compare the exact route and freshness rule to the schema. Confirm the request, response, permissions and radius with the owner. |
+| 2 | Authenticated pings | Verify valid first and repeat writes, coordinate boundaries, invalid payloads, missing JWTs, wrong roles and unrelated rider IDs. Rejections must leave data unchanged. |
+| 3 | Heartbeat and concurrency | Check WGS84 longitude and latitude, one latest row per rider, server time, concurrent updates, offline at 60 seconds and recovery after the next ping. |
+| 4 | Nearest available riders | Verify radius settings and distance order, deterministic ties, offline exclusion and pending or accepted slot usage. Include partially occupied riders once and exclude full riders. Leave reservations to dispatch. |
+| 5 | Spatial plan and ingestion | Inspect the actual candidate query plan on a selective dataset. Measure authenticated HTTP writes for 100 riders pinging every five seconds. Record request count, errors, latency percentiles and stored rows against the proposed 200 ms p95 goal. |
+| 6 | Documentation | Verify OpenAPI and README examples, configuration, freshness rules, privacy and benchmark reproduction. |
+| Gate | Integration and regression | Run full checks, Docker smoke tests and credential checks. Record outcomes and gaps. Publication and Phase 7 require separate approval. |
+
+### Verification log
+
+- Phase 6 start approved. Task 1 review confirmed POST /api/riders/:id/location, five-second pings, the 60-second cutoff, validated coordinate fields, a rider-keyed latest row and existing PostGIS geography and heartbeat indexes. The earlier spatial test covers a simpler radius lookup. The capacity-aware query needs its own verification. Awaiting owner decisions on the contract and search radius. No application tests run during this review.
+
+- Task 1 update. The owner delegated the ping contract. Use only numeric lat and lng from the rider's own authenticated request, no admin or timestamp overrides, database heartbeat and HTTP 200 with rider_id and last_seen_at. The owner requested a different radius or selection policy. The earlier 5 km proposal is unapproved. Await clarification before completing task 1. Documentation only, no runtime changes or application tests.
+
+- **1 passed.** The owner confirmed the configurable 5 km radius, superseding the earlier question. Include the boundary, measure from restaurant pickup, exclude riders silent for 60 seconds or without free slots and break distance ties by rider ID. Verified the rider-only route and heartbeat contract above against the brief and existing geography index. No schema changes required.
+
+- Task 2 attempt 1. Incremental tsc passed. node --env-file=.env tests/database/verify.js failed on timestamp formatting. Drizzle returned PostgreSQL text with microseconds instead of ISO UTC. Later assertions and order/payment checks did not run. Normalize the response to ISO UTC milliseconds while retaining database precision.
+
+- **2 passed.** Incremental tsc and node --env-file=.env tests/database/verify.js retry passed. Verified first and repeat POSTs, both coordinate extremes, correct longitude/latitude, ISO timestamp, response keys, wrong roles including admin, unrelated rider, invalid UUID, anonymous/invalid JWT, invalid and extra fields, matching request IDs and no changes on rejection. Existing database, auth, order and payment checks passed.
+
+- **3 passed.** Incremental tsc and node --env-file=.env tests/database/verify.js passed. Tested the shared SQL predicate at exactly 59, 60 and 61 seconds, recovery after stale data, ten concurrent authenticated pings bounded by database times, one final WGS84 row with a complete coordinate pair, latest timestamp and a subsequent update.
+
+- Task 4 attempt 1. Incremental tsc passed. node --env-file=.env tests/database/verify.js excluded a projected rider at 5,000 m. Later assertions did not run. A docker compose exec psql probe confirmed ST_Distance returned 5000 while ST_DWithin at 5000 returned false. Added 1 mm to the indexed prefilter only and enforced the exact limit with ST_Distance. Tightened the outside test to 5,000.0005 m.
+
+- **4 passed.** Strict incremental tsc and node --env-file=.env tests/database/verify.js retry passed. Verified default and alternate meter radii, invalid settings, exact boundary inclusion, 0.5 mm outside exclusion, distance order and UUID ties, offline exclusion, partial capacity without duplicates, pending plus accepted exhaustion and recovery after release. Query is internal and makes no reservations.
+
+- **5 passed.** node --env-file=.env tests/database/verify.js used EXPLAIN ANALYZE on the actual capacity-aware query with 3,000 distant riders added. The planner used rider_position_gist without forced settings and the correct candidates remained. npm.cmd run bench:location measured 100 staggered riders, six rounds at five-second intervals, localhost HTTP and Docker PostGIS. 600 requests in 29.959 s, zero errors, p50 7.62 ms, p95 12.74 ms (under 200 ms), p99 133.91 ms. SQL verified 100 rows and all final positions. This local result does not predict production throughput.
+
+- **6 passed.** Strict incremental tsc and node --env-file=.env tests/database/verify.js verified bearer auth, POST-only location path, schema fields, date-time response and error codes. docker compose config --quiet passed. Node ValidationPipe and ISO date checks passed on README examples. README includes the tested benchmark command. Database design documents the inclusive search and reservation boundary.
+
+### Phase 6 integration and regression gate
+
+- Gate attempt 1 ran npm.cmd run check. ESLint passed. Prettier flagged only six untracked local skill files. Type, migration, build, Jest, Node and database checks did not run in this attempt. Excluded .agents/skills/ from project formatting to preserve the owner's local skill content. No application or test files excluded.
+
+- Gate retry npm.cmd run check exited 0. ESLint, formatting, strict types, Drizzle checks, build, 18/18 Jest tests and 9/9 Node tests passed. No skipped tests. Existing experimental VM modules warning remains. PostGIS migration, auth, location, spatial plan, order, payment, rollback, concurrency and OpenAPI checks passed. npm.cmd audit reported zero known vulnerabilities. git diff --check passed with line-ending warnings. Literal scan found no local credentials or evaluation secret prefix in the 16 proposed files.
+
+- docker compose --progress quiet up -d --build --wait --wait-timeout 150 api passed. Both services healthy, UID 1000 and default radius 5000 verified. docker compose run --rm --no-deps -T -e DISPATCH_RADIUS_METERS=1000 api node --input-type=module used a temporary migrated database and loopback API. Confirmed 401/403/400/200, ISO heartbeat, 1 km override, movement into range and no coordinate or bearer markers in captured logs. Removed temporary database. Node fetch verified both health probes and docs endpoints returned 200, the ping appeared in Swagger and disabled evaluation returned 404.
+- **All six tasks passed locally.** Ten modified and six new files cover the location module, benchmark, integration tests, Compose settings, documentation and formatter exclusion. No new dependencies or migrations. No hosted run before publication. No worker, reservation logic, live tracking or production-scale load tested. Phase 7 requires separate approval.
+
+### Phase 6 publication
+
+The owner approved the 16 Phase 6 files. Verify staged paths, whitespace and credential exclusions. Confirm remote main and the push workflow match the new commit. Verify hosted location checks, regressions and database cleanup before reporting.
