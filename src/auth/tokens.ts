@@ -33,6 +33,10 @@ export class Tokens {
   }
 
   async verify(token: string): Promise<Actor> {
+    return (await this.session(token)).actor;
+  }
+
+  async session(token: string) {
     const { payload } = await jwtVerify(token, this.key, {
       algorithms: ['HS256'],
       typ: 'JWT',
@@ -45,6 +49,11 @@ export class Tokens {
     if (!role || typeof payload.sub !== 'string' || !uuid.test(payload.sub)) {
       throw new Error('Invalid actor');
     }
-    return { id: payload.sub, role };
+    if (typeof payload.exp !== 'number' || typeof payload.iat !== 'number')
+      throw new Error('Invalid lifetime');
+    return {
+      actor: { id: payload.sub, role },
+      expiresAt: Math.min(payload.exp, payload.iat + 3600) * 1000,
+    };
   }
 }

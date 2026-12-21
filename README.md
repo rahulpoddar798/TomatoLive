@@ -224,7 +224,35 @@ Invalid IDs return 400, missing or invalid credentials 401, unauthorized access 
 
 After rejection or expiry the worker tries the nearest untried eligible rider first. It never repeats a rejected order for that rider. A timed-out rider can be considered again 60 seconds after expiry when no untried candidate qualifies. With nobody available, retries wait 2, 4, 8 and then 15 seconds between attempts while the order remains READY.
 
+## Live tracking
+
+Only the customer who placed the order can open `GET /api/orders/:id/track`. Set `CUSTOMER_TOKEN` and `ORDER_ID` in your shell. In Bash, use the following command to read events as they arrive.
+
+```bash
+curl -N -H "Authorization: Bearer $CUSTOMER_TOKEN" "http://127.0.0.1:3000/api/orders/$ORDER_ID/track"
+```
+
+Browser clients should use streaming fetch with the Authorization header. Keep tokens out of URLs. Parse complete blank-line-delimited frames and ignore comments beginning with `:`. Each `tracking` event replaces the previous state.
+
+```text
+event: tracking
+data: {"order_id":"00ae7545-4ee4-4fb7-8869-4e5a339fb26c","status":"PICKED_UP","assigned":true,"location":{"lat":12,"lng":77,"last_seen_at":"2026-12-21T12:10:00.000Z"},"promised_at":"2026-12-21T12:20:00.000Z","eta_seconds":240,"eta_at":"2026-12-21T12:14:00.000Z","observed_at":"2026-12-21T12:10:00.000Z"}
+
+```
+
+An initial snapshot arrives on every connection. Updates follow status changes, rider acceptance and pings. A heartbeat comment and refresh run every 15 seconds. After 60 seconds without a ping, location and rider ETA become null while the assignment remains. Pending offers disclose no coordinates. Delivery and cancellation send one final snapshot with assignment cleared and no GPS or ETA, then close. Stop reconnecting after either terminal status. For interruptions or slow clients reconnect with backoff for the latest snapshot. Obtain a fresh token after JWT expiry. Intermediate events can be combined and are not replayed.
+
+Disable response buffering, caching and compression for this route at the reverse proxy. Set the idle timeout above 15 seconds and forward Authorization. The API sends `X-Accel-Buffering: no` and `Cache-Control: no-store, no-transform`. Each API instance uses a dedicated PostgreSQL LISTEN connection when tracking starts. Use a direct or session-pooled connection.
+
+### Delivery estimates
+
+Restaurant acceptance sets `promised_at` once using preparation, pickup, travel from the restaurant to the destination and handoff. During preparation the countdown follows that original estimate. READY with a fresh assigned rider includes travel to pickup, pickup time, delivery travel and handoff. After pickup only remaining delivery travel and handoff count. PostGIS uses straight-line geography distances, so road conditions and traffic can change actual arrival. Times are UTC. The remaining duration is in seconds at `observed_at`. Both live ETA fields are null before acceptance, while waiting for assignment at READY, without required evidence, and after completion or cancellation.
+
+Configure the API with integer `ETA_PREP_MINUTES` (15), `ETA_PICKUP_MINUTES` (2), `ETA_HANDOFF_MINUTES` (1) and `ETA_SPEED_KMH` (20). Durations allow zero. Speed must be positive. All have a maximum of 1440. Restart the API after changes. Existing promises are retained.
+
 ## Verify
+
+- After building, run `npm run test:tracking` for isolated PostGIS and live HTTP tests including listener recovery, privacy, ETA, JWT expiry, heartbeat and cleanup. This suite runs in `npm run check`.
 
 With the environment initialized and database running, run the same checks as CI.
 

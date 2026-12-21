@@ -1,6 +1,6 @@
 # Tomato Live progress
 
-**Phase 8 passed locally and publication was approved.** Phase 7 published at ef48193. [Hosted checks](https://github.com/rahulpoddar798/TomatoLive/actions/runs/50894383850) passed. See [database design](docs/database-design.md) and [Phase 8 results](#phase-8-integration-and-regression-gate).
+**Phase 9 passed locally and publication was approved.** Phase 8 published at 4104902. [Hosted checks](https://github.com/rahulpoddar798/TomatoLive/actions/runs/50898289366) passed. See [tracking](README.md#live-tracking) and [Phase 9 results](#phase-9-integration-and-regression-gate).
 
 ## Phase 1 • Project foundation
 
@@ -440,3 +440,46 @@ The 15 staged paths matched. git diff --cached --check and the credential scan p
 ### Phase 8 publication
 
 The owner approved the 13 Phase 8 files. Verify the staged manifest, whitespace and credential exclusions, then confirm the remote main SHA and the matching push workflow including recovery tests, regressions and database cleanup. Phase 9 requires separate approval.
+
+All 13 paths matched. The staged secret scan and git diff --cached --check passed. git push origin main and git ls-remote confirmed 4104902fd0af5cd73ad787eecbeb3742e2d1244c. The initial connector lookup returned no runs. gh run list --commit found push run 50898289366. gh run watch --exit-status and gh run view --log verified all 12 steps passed in 116 seconds including cleanup. Jest passed 18/18, Node 9/9 and 37 integration checks passed including seven recovery checks. No skipped or failed steps. Two esbuild-kit deprecations and the VM modules warning remain. The full suite ran on GitHub instead of a second local run. Full simulator load remains pending.
+
+## Phase 9 • Live tracking and ETA
+
+### Acceptance checklist
+
+| # | Task | Evidence required before advancing |
+| --- | --- | --- |
+| 1 | Contract | Verify owner access, assignment and freshness sources, promise storage and existing delivery fields. Confirm stream payload, privacy and ETA assumptions with the owner. |
+| 2 | ETA | Test deterministic stage calculations, units, configuration, missing evidence and stable original promise across retries and status changes. |
+| 3 | Tracking snapshot | Exercise owner isolation, pending and accepted offers, fresh and stale positions, pickup and terminal redaction against PostGIS. |
+| 4 | Change signals | Verify committed status, assignment and location changes wake relevant subscribers across connections. Rollback sends nothing. Reconnect refreshes state. |
+| 5 | SSE | Verify authenticated GET /api/orders/:id/track over HTTP. Subscribe before initial snapshot. Test updates, silent rider cutoff, heartbeats, reconnect, token expiry, terminal closure and disconnect cleanup. |
+| 6 | Documentation | Verify OpenAPI, streaming client example, ETA limits, reconnect and proxy settings against working endpoints. |
+| Gate | Integration and regression | Run complete checks and isolated Docker streaming smoke. Record results, delivery timing, failures, retries and untested conditions. Publication and Phase 10 require separate approvals. |
+
+### Verification log
+
+- Owner approved starting Phase 9. Task 1 review at 4104902 used git status, git rev-parse, git grep and PowerShell source inspection. The order read route permits several roles. Tracking requires a stricter customer ownership check. Only ACCEPTED offers identify an assigned rider. Locations store the latest server heartbeat. The nullable promised_at column is unused, with no preparation duration or existing notification channel. The JWT guard verifies at entry and currently returns only ID and role. Await contract choices. No application changes or runtime tests during planning.
+
+- **1 passed.** Owner approved customer-only full SSE snapshots on connect, reconnect and change, accepted rider coordinates only while fresh, redacted terminal closure and JWT expiry. Approved 15 minutes preparation, 20 km/h, two minutes pickup and one minute handoff, a fixed promise at restaurant acceptance and unknown ETA without sufficient evidence. `git diff --check` and Prettier on PROGRESS.md passed. No runtime test needed for contract review.
+
+- **2 passed.** Incremental `tsc -p tsconfig.json --incremental --tsBuildInfoFile dist/phase4.tsbuildinfo` and `node --env-file=.env tests/database/verify.js --tracking` passed. Verified stage units, speed override, invalid settings, missing data and the database promise against PostGIS distance. Duplicate acceptance returned 409 and READY preserved the timestamp.
+
+- **3 passed after correction.** Incremental tsc and `node --env-file=.env tests/database/verify.js --tracking` initially failed because raw Drizzle timestamps were strings. Parsed them explicitly and reran both successfully. Checked 403/404, pending redaction, accepted GPS, 60-second offline cutoff, motion, pickup and delivery with no active rider or location in the terminal snapshot.
+
+- **4 passed.** Incremental tsc and `node --env-file=.env tests/database/verify.js --tracking` passed. Verified order-scoped notifications on restaurant status, rider acceptance and ping from independent connections. Rollback was silent. Terminated only the named listener inside the disposable database and observed reconnect refresh followed by cancellation notification.
+
+- **5 passed.** Incremental tsc and `node --env-file=.env tests/database/verify.js --tracking` passed twice over loopback HTTP. Verified 400/401/403/404, JWT expiry, headers, status, GPS, ETA, disconnect, reconnect, real 15-second heartbeat, silent cutoff, delivery, cancellation and zero remaining subscriptions. Scoped Prettier and rerun included a held first snapshot with concurrent cancellation and verified both frames. Individual ping observations were 10 and 9 ms, not a benchmark.
+
+- **6 passed.** Scoped Prettier, incremental tsc and `node --env-file=.env tests/database/verify.js --tracking` passed. Compared the /docs-json SSE example keys to an actual snapshot and checked bearer security and errors. The loopback client verified streaming headers, reconnect and terminal handling. Proxy guidance is documented, with no external proxy deployed. The Docker gate will exercise the curl example.
+
+### Phase 9 integration and regression gate
+
+- **All six tasks passed locally.** `npm.cmd run check` exited 0 including lint, formatting, type checking, migration checks, compilation, all 18 Jest and nine Node tests, 20 database and API integration checks, ten dispatch, seven recovery and seven tracking checks. The existing experimental VM modules warning remains. The tracking client observed 340 ms for a ping during this run. `npm.cmd audit` reported zero vulnerabilities.
+- Isolated `docker compose up --build -d --wait api worker` and `docker compose run --rm --no-deps -T api npm run db:migrate` passed. A loopback HTTP stream followed a paid order through restaurant acceptance, READY, rejection, replacement rider acceptance, pickup, movement and delivery. The first offer appeared in 540 ms. GPS reached the customer in 26 ms and ETA dropped from 459 to 80 seconds with unchanged promise. curl -N with a bearer header verified terminal reconnect, redaction and closure. `docker compose down --volumes --rmi local` removed the temporary project only. Normal development services were left unchanged.
+- Verified 20 Phase 9 paths with `git diff --check`, ignored-file checks and local credential scan. Changes cover API tracking, JWT lifetime, database listener, order, rider and offer writes, ETA configuration, integration harness and docs. No new dependency or migration. Keep private notes and unrelated skills local.
+- No external proxy, production deployment, hosted CI, saturation or 100-rider load test during this local gate. Individual observations do not establish a latency percentile. Travel uses straight-line distances. Existing orders without a promise are not backfilled. Await explicit approval to publish and separate approval for Phase 10.
+
+### Phase 9 publication
+
+The owner approved the 20 Phase 9 files. Verify the staged paths, whitespace and credential exclusions. Confirm that remote main matches the commit and that the corresponding push workflow passes tracking, regression and database cleanup checks. Phase 10 requires separate approval.

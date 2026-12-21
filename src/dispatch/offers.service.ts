@@ -1,3 +1,4 @@
+import { notifyOrder } from '../tracking/signals.js';
 import {
   Injectable,
   ConflictException,
@@ -71,6 +72,8 @@ export class OffersService {
         'OFFER_' + updated.status,
         updated.status === action ? riderId : undefined,
       );
+      if (updated.status === 'ACCEPTED')
+        await tx.execute(notifyOrder(order.id));
       if (updated.status !== 'ACCEPTED')
         await tx
           .insert(dispatchJobs)

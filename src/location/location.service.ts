@@ -21,11 +21,13 @@ export class LocationService {
       rider_id: string;
       last_seen_at: string;
     }>(sql`
- INSERT INTO rider_locations (rider_id,position)
+ WITH ping AS (INSERT INTO rider_locations (rider_id,position)
  SELECT id, ${wgs84(position)} FROM riders WHERE id=${id}
  ON CONFLICT (rider_id) DO UPDATE
  SET position=excluded.position,last_seen_at=clock_timestamp()
- RETURNING rider_id,last_seen_at`);
+ RETURNING rider_id,last_seen_at)
+ SELECT ping.*,CASE WHEN f.order_id IS NOT NULL THEN pg_notify('tomato_tracking',f.order_id::text) END
+ FROM ping LEFT JOIN dispatch_offers f ON f.rider_id=ping.rider_id AND f.status='ACCEPTED'`);
     const row = result.rows[0];
     if (!row) throw new NotFoundException();
     return {

@@ -5,6 +5,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { createHash } from 'node:crypto';
+import { notifyOrder } from '../tracking/signals.js';
+import { promiseAt, settings } from '../tracking/eta.js';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { requireTransition, type StatusRequest } from './transitions.js';
 import { Database } from '../database/database.js';
@@ -41,6 +43,7 @@ function requireAccess(
 
 @Injectable()
 export class OrdersService {
+  private readonly eta = settings(process.env);
   constructor(private readonly database: Database) {}
   async read(actor: Actor, id: string) {
     const [order] = await this.database.db
@@ -107,7 +110,10 @@ export class OrdersService {
       );
       const [updated] = await tx
         .update(orders)
-        .set({ status })
+        .set({
+          status,
+          ...(status === 'ACCEPTED' ? { promisedAt: promiseAt(this.eta) } : {}),
+        })
         .where(eq(orders.id, id))
         .returning({
           id: orders.id,
@@ -133,6 +139,7 @@ export class OrdersService {
       });
       if (status === 'READY')
         await tx.insert(dispatchJobs).values({ orderId: id, kind: 'DISPATCH' });
+      await tx.execute(notifyOrder(updated.id));
       return updated;
     });
   }

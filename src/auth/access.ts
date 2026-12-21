@@ -15,7 +15,11 @@ const publicKey = Symbol('public');
 const roleKey = Symbol('roles');
 export const Public = () => SetMetadata(publicKey, true);
 export const Roles = (...roles: Role[]) => SetMetadata(roleKey, roles);
-type AuthRequest = FastifyRequest & { actor: Actor };
+type AuthRequest = FastifyRequest & { actor: Actor; expiresAt: number };
+export const SessionExpiry = createParamDecorator(
+  (_: unknown, ctx: ExecutionContext) =>
+    ctx.switchToHttp().getRequest<AuthRequest>().expiresAt,
+);
 export const CurrentActor = createParamDecorator(
   (_: unknown, ctx: ExecutionContext) =>
     ctx.switchToHttp().getRequest<AuthRequest>().actor,
@@ -37,7 +41,9 @@ export class AccessGuard implements CanActivate {
     )?.[1];
     if (!token) throw new UnauthorizedException();
     try {
-      request.actor = await this.tokens.verify(token);
+      const session = await this.tokens.session(token);
+      request.actor = session.actor;
+      request.expiresAt = session.expiresAt;
     } catch {
       throw new UnauthorizedException();
     }
