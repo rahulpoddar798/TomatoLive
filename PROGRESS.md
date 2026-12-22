@@ -1,6 +1,6 @@
 # Tomato Live progress
 
-**Phase 10 passed locally and publication was approved.** Phase 9 published at cd91420. [Hosted checks](https://github.com/rahulpoddar798/TomatoLive/actions/runs/50902616139) passed. See [AI support](README.md#ai-support) and [Phase 10 results](#phase-10-integration-and-regression-gate).
+**Phase 11 verified locally with performance and reliability gaps.** [Simulator instructions](README.md#dispatch-simulator) and [phase results](#phase-11-integration-and-regression-gate). Publication approved. Phase 10 published at bf5c467. [Hosted checks](https://github.com/rahulpoddar798/TomatoLive/actions/runs/51008328517) passed.
 
 ## Phase 1 • Project foundation
 
@@ -553,3 +553,60 @@ All 20 approved paths matched. Staged credential scan and git diff --cached --ch
 The owner approved publication of 19 files. Verify the staged paths, whitespace and credential exclusions, then compare the commit with remote main. Confirm the matching push workflow passes support, regression and database cleanup checks. Phase 11 requires separate approval.
 
 - Prepublication verification used `git status -uall`, `git ls-remote origin refs/heads/main`, `git check-ignore` and the approved path list. Local and remote main matched cd91420. The first scan flagged two unchanged references to local directories in existing progress entries. Verified both against HEAD. Check all contents for credentials and all additions for private references before committing.
+
+- `git diff --cached --check`, credential and privacy checks passed. `git commit` produced bf5c467. The tree matched the verified index, and `git diff-tree` matched all 19 approved files. `git push origin main` succeeded. `git ls-remote origin refs/heads/main` matched the full commit SHA.
+
+- [Foundation checks #10](https://github.com/rahulpoddar798/TomatoLive/actions/runs/51008328517) passed for bf5c467. Verified the push workflow, job steps and logs through GitHub Actions. All 12 steps passed, including `npm run check` and database cleanup. 18 Jest tests, 9 existing Node tests, 5 support tests and 48 integration checks passed, including all 4 support scenarios. No skipped tests reported. `npm ci` reported zero vulnerabilities and two esbuild-kit deprecation warnings. Node warned about experimental VM modules. CI used mock Gemini responses. No additional live calls were authorized. The local suite and Docker smoke already passed at the gate and were not repeated during publication. Deployment and simulator load were outside this publication. Phase 11 awaits approval.
+
+## Phase 11 • Simulator and performance
+
+### Acceptance checklist
+
+| # | Task | Evidence required before advancing |
+| --- | --- | --- |
+| 1 | Isolated harness | Build and run on loopback with a fresh migrated database, evaluation actors, temporary credentials and a real worker. Verify HTTP, teardown, failure cleanup and refusal of unknown profiles. |
+| 2 | Lifecycle and motion | Smoke profile creates, pays, accepts, marks READY, polls, accepts, picks up and delivers through HTTP. Check the final customer read, five-second movement, owned SSE with updated ETA and terminal privacy. |
+| 3 | Invariants and measurements | Independently audit recorded assignments, slot intervals, deadlines, paid transitions, delivery and slot reuse. Prove negative cases fail, report counts and p95 with sample sizes. |
+| 4 | Expiry | Let a real offer expire, require 409 on late acceptance and a different rider for the completed delivery. |
+| 5 | Location stress | Verify the separate 100-rider profile with six rounds of five-second pings, latest rows and HTTP latency. |
+| 6 | Saturation | With 100 moving riders, fill all 200 slots with 200 orders before releasing any, then drain and audit. |
+| 7 | Evaluation load | Exercise 100 moving riders and 300 orders in two minutes, verify capacity reuse, deadlines and invariants. Confirm timing policy before implementation. |
+| 8 | Documentation and regression gate | Document commands, methodology, observations and gaps. Check full regression, integration, cleanup, changed paths and exclusions. Wait for publication and Phase 12 approval. |
+
+### Verification log
+
+- Owner approved Phase 11 locally. Reviewed the brief, prior progress, README, schema, queue and test helpers. `git status -sb -uall`, `git rev-parse HEAD`, `node -v`, `npm.cmd -v` and `docker compose ps` confirmed bf5c467, local notes, Node 22.20.0, npm 11.14.1 and running development services. Asked about timing gates and the 120-second cutoff. Task 1 is independent of these choices.
+
+- **1 passed.** `git diff --check` passed. The first database count and `npm.cmd run simulate -- smoke` reached ECONNREFUSED after a desktop restart. `docker compose ps -a` and `docker desktop status` confirmed the engine was down. `docker desktop start --timeout 120` and `docker compose start --wait --wait-timeout 150` restored the existing containers. `node --env-file=.env tests/database/verify.js --simulate invalid` correctly exited 1 before provisioning. Retried `node --env-file=.env tests/database/verify.js --simulate smoke` after the build. Two riders, one restaurant, one customer, a signed rider heartbeat and real worker startup and exit passed. Repeated via `node --env-file=.env --input-type=module` with an intentionally failing fetch. It exited 1 as expected. PostgreSQL counts of temporary databases were zero before and after both runs. No external model requests.
+
+- **2 passed.** `node --env-file=.env tests/database/verify.js --simulate smoke` completed one paid order via real HTTP including the final customer read, rider-authenticated offers, five-second pings, changing pickup ETA and SSE closure without location. Observed 10.16 ms for one motion update. Scoped Prettier, `eslint scripts/simulator tests/database/verify.js --max-warnings=0` and `git diff --check` passed. Zero disposable databases remained. An inspection of a nonexistent signature.ts path was corrected by inspecting the payment module files.
+
+- **3 passed.** Scoped Prettier and `node --test tests/simulator/*.check.js` passed 4/4 including intentionally broken histories, immediate slot reuse and nearest-rank timing. `node --env-file=.env tests/database/verify.js --simulate smoke` passed with one paid lifecycle, one assignment, zero expired offers and one peak slot. READY to first offer 150.82 ms, HTTP acceptance 235.92 ms, three ping samples with p95 38.59 ms and one SSE observation of 23.94 ms. Smoke observations do not establish load performance.
+
+- **4 passed.** Scoped Prettier and `node --env-file=.env tests/database/verify.js --simulate timeout` passed. One real 30-second expiry, HTTP 409 for the original rider, one different rider accepted and delivered. One peak slot, 16 pings and a terminal SSE response. No clock edits or direct database writes.
+
+- **5 passed.** Reused the isolated location profile `npm.cmd run bench:location`. Six rounds over 29.972 s produced 600 authenticated pings, zero errors and 100/100 latest rows. Latency p50 8.07 ms, p95 22.51 ms, p99 62.68 ms. No temporary databases remained.
+
+- **6 first run, correctness passed and two timing targets missed.** `node --env-file=.env tests/database/verify.js --simulate saturation` delivered 200/200 with 200 simultaneous occupied slots, no overlaps or expiries, in 19.14 s. p95 in ms was 560.27 READY to first offer, 262.95 acceptance, 692.40 for 400 pings and 1528.90 for 20 SSE observations. All 100 riders were scheduled in the first second of each five-second interval, clustering movement and delivery. Repeat with staggered initial phases throughout the full interval while retaining 100 moving riders, five-second cadence and the 200-reservation barrier.
+
+- **6 staggered run failed.** The same saturation command exited 1 on HTTP 500 during delivery. Read-only counts showed 160 delivered and 40 picked up. PostgreSQL logs showed no matching server error. Concurrent completions could reset the simulator stop flag after failure and delay teardown until the deadline. The temporary database was removed. Fix the stop flag, inspect only sanitized failure categories, then rerun without retrying failed HTTP requests.
+
+- **6 reruns.** Made shutdown one-way. Two saturation reruns via `node --env-file=.env --input-type=module` with a process-only error category probe passed. No failed requests or diagnostic exceptions. Both verified 200/200 deliveries, 200 simultaneous reservations, zero overlaps, zero late accepts, zero expiry and all 20 sampled streams. Run A took 24.760 s with p95 in ms of 1333.06 to first offer, 600.65 acceptance, 420.45 location (576 samples) and 142.12 tracking. Run B took 24.604 s with p95 603.76, 1764.96, 969.55 (573 samples) and 663.35 respectively. The earlier 500 has no confirmed cause. Two subsequent passes do not establish a fix for the HTTP failure. Asked the owner how to treat the missed targets and the two-minute cutoff before task 7.
+
+- **6 correctness verified with a remaining reliability gap.** Scoped ESLint, Prettier check, `git diff --check` and temporary database count (0) passed. Owner approved mandatory correctness and advisory timing goals, with further investigation via paced load. **7 criteria** use 300 starts 400 ms apart across 120 seconds. Count starts and HTTP confirmations by the cutoff separately from the last customer verification. Require all starts within the window, 300 verified deliveries within 180 seconds, at least 100 slot reuses, no overlap or late acceptance, and 30 tracked orders. Compare p95 against the four proposed targets. No additional model calls, publication or Phase 12.
+
+- **7 passed with one timing miss.** Scoped Prettier and `node --test tests/simulator/*.check.js` passed 6/6. `node --env-file=.env tests/database/verify.js --simulate load` passed. At 120 s all 300 had been submitted, created and made READY, 298 had assignments and pickups and 288 had customer-confirmed delivery. All 300 were confirmed after 5.136 s of drain. Audit found 300 assignments, 23 peak slots, 219 slot reuses, zero overlaps, late accepts or expiries. p95 in ms was 277.13 READY to first offer (300), 283.75 acceptance (300), 218.18 location (2,603) and 123.30 tracking (30). No HTTP failure. Location was 18.18 ms over target vs 22.51 ms standalone. Bursty saturation and combined polling, motion and dispatch show higher latency than isolated motion. The root cause of the earlier HTTP 500 is unconfirmed.
+
+### Phase 11 integration and regression gate
+
+- **8 regression.** `npm.cmd run check` exited 0 with model keys disabled. Lint, formatting, type checking, migration checks, build, 18 Jest and 20 Node tests passed, including six simulator tests. No skipped tests reported. Existing VM modules warning. The output filter counted 46 integration lines because it excluded two OpenAPI test names containing the word bearer. Verified those names with `git grep` and scheduled focused reruns.
+- **8 profiles.** `npm.cmd run simulate -- smoke` passed after building (5.051 s). `node --env-file=.env tests/database/verify.js --simulate timeout` passed (35.062 s, one expiry). The same command with `saturation` delivered all 200 with 200 peak slots in 18.557 s. p95 in ms was 585.20 READY to offer, 259.49 acceptance, 204.09 location (472 samples) and 44.81 tracking (20 samples). Only location missed. No temporary databases remained. Task 7 used the same simulator code for the paced profile.
+
+- **8 verified locally with gaps.** `node --env-file=.env tests/database/verify.js` passed 20 checks and the same command with `--tracking` passed 7, including both omitted names. Confirmed 48 integration checks overall (20 base, 10 dispatch, 7 recovery, 7 tracking, 4 support). The eight files cover the package command, database harness, three simulator modules, audit tests, README and progress log. No production logic, schema or dependency changes. Final README formatting, `git diff --check`, ignored file checks and the credential scan passed. No temporary databases remained.
+- Correctness gates passed on final runs. One earlier saturation HTTP 500 is unresolved and location p95 remains above target in combined traffic. No production or remote load tests, live Gemini calls or hosted workflow run for this unpublished change. The profiles exercise the local API and worker against Docker PostGIS. Await approval to publish and a separate decision before Phase 12.
+
+### Phase 11 publication
+
+The owner approved eight files for publication. Verify the exact paths, exclude private notes and credentials, run the simulator unit tests and check staged whitespace. Confirm remote main matches the new commit and the corresponding push workflow completes successfully, including database cleanup. Phase 12 requires separate approval.
+
+- A local checkpoint helper initially failed to parse before changing files. Corrected it and verified the approval record. `git status -sb -uall`, `git rev-parse HEAD`, `git ls-remote origin refs/heads/main` and `git check-ignore` confirmed the base bf5c467, an empty index and private file exclusions. The eight paths matched, the credential scan and `git diff --check` passed and `node --test tests/simulator/*.check.js` passed 6/6 with none skipped.

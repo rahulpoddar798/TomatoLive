@@ -280,6 +280,32 @@ Set `GEMINI_API_KEY` privately on the API only. `GEMINI_MODEL` defaults to `gemi
 
 Administrators can read the most recent 50 assessments, newest first, at `GET /api/admin/support/delays`. Each delay inquiry records an assessment with the order ID, classification, evidence and timestamp. These are point-in-time observations. No background scan runs. An active order is late only after its original promise. Missing promises yield unknown timing. Pending payment can still be reported. The classification describes the observed stage. An unassigned rider means nobody has accepted yet. Stale GPS cannot explain a delay by itself. The service makes no claims about traffic, weather or rider supply.
 
+## Dispatch simulator
+
+Run these commands from the repository root after local setup with the Compose database healthy. Use a loopback `DATABASE_URL` without query parameters and a role allowed to create databases and install PostGIS. Run one profile at a time. Each command builds the project and uses a new temporary database that is dropped on exit through the verifier's cleanup path.
+
+| Command                          | Workload                                                                                                                                   |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `npm run simulate -- smoke`      | One paid order, two riders, movement and a customer stream. This is the default.                                                           |
+| `npm run simulate -- timeout`    | Ignore the first offer for 30 seconds. Require a 409 on late acceptance and delivery by another rider.                                     |
+| `npm run bench:location`         | [Location only](#reproduce-the-location-benchmark), 100 riders and 600 authenticated pings.                                                |
+| `npm run simulate -- saturation` | 100 moving riders, 200 orders, ten concurrent producers. Hold pickups until all 200 slots are reserved and accepted.                       |
+| `npm run simulate -- load`       | 100 moving riders, 300 order starts scheduled 400 ms apart. Report confirmations at 120 seconds and allow up to 60 more seconds to finish. |
+
+The order profiles use a loopback API on an ephemeral port, temporary JWT and webhook secrets, evaluation actors and a separate dispatch worker. No need to enable evaluation on the development service. The simulator uses HTTP for all domain writes. It creates orders with distinct idempotency keys, signs mock payments, submits restaurant transitions, polls for offers and performs rider acceptance, pickup and delivery. Each customer verifies the final order. No model calls are needed.
+
+The two fleet profiles use ten restaurants, one customer per order and capacity two. They stagger five-second pings over a five-second warmup. Riders with capacity poll once per second. Movement follows a synthetic path near the restaurants. Delivery follows the next ping after pickup, so travel time is compressed. Every tenth order starting with the first has an SSE subscriber. It checks assignment, pickup, changed coordinates and ETA, then terminal privacy and stream closure.
+
+Read the final JSON line. A nonzero exit indicates failure. The audit checks payments and status history, exactly one completed assignment per order, deadlines and overlapping order or slot reservations, including time spent pending. `reused_slots` counts reservations that used a previously occupied slot. `elapsed_ms` ends at the last customer confirmation and excludes setup, warmup and cleanup. The load profile counts submissions and observed HTTP responses before 120 seconds in `at_cutoff`. `drain_ms` measures the additional time needed to confirm all deliveries.
+
+Latency summaries use nearest-rank percentiles in milliseconds. READY to first offer uses PostgreSQL event and offer times. Acceptance and location include HTTP response parsing. Tracking measures from ping submission to reading the corresponding SSE snapshot. Location includes warmup requests. Advisory p95 goals are under 2,000 ms for the first offer when capacity is free, 300 ms for acceptance, 200 ms for location and 1,000 ms for tracking. `p95_misses` names missed goals. Any unexpected HTTP result, missed arrival window, failed lifecycle or invariant violation fails the run. `npm run check` includes the simulator audit and timing unit tests. Run the profiles separately for performance evidence.
+
+### Local observations
+
+On Windows with Docker PostGIS, the paced run submitted and readied 300 orders by 120 seconds. Customers had confirmed 288 deliveries. All 300 completed after another 5.136 seconds with 219 slot reuses and no assignment violations. The p95 values were 277.13 ms to first offer, 283.75 ms for acceptance, 218.18 ms for location and 123.30 ms for 30 tracking samples. Location exceeded its target.
+
+During saturation, one run returned HTTP 500 on delivery. Two instrumented reruns each verified 200 simultaneous reservations and 200 completed deliveries, with acceptance and location above their p95 targets. The final uninstrumented run delivered 200/200 in 18.557 seconds. Location p95 was 204.09 ms and the other three timings met their targets. The cause of the earlier error remains open. These measurements include a local client sharing a Node process with the API. See [the phase log](PROGRESS.md#phase-11--simulator-and-performance) for individual results.
+
 ## Verify
 
 - Run `npm run build` then `npm run test:support` for offline provider tests and isolated PostGIS support checks. The normal suite uses no Gemini quota.

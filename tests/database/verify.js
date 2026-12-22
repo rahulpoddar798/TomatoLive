@@ -23,6 +23,25 @@ const queryFile = readFileSync(
   'utf8',
 );
 const server = new URL(process.env.DATABASE_URL);
+const simulate = process.argv[2] === '--simulate';
+if (simulate) {
+  assert.ok(
+    ['127.0.0.1', 'localhost', '[::1]'].includes(server.hostname) &&
+      !server.search,
+    'Simulator requires a local database URL without query options',
+  );
+  assert.ok(
+    process.argv.length <= 4 &&
+      ['smoke', 'timeout', 'saturation', 'load'].includes(
+        process.argv[3] ?? 'smoke',
+      ),
+    'Unknown simulator profile',
+  );
+  process.env.GEMINI_API_KEY = '';
+  process.env.JWT_SECRET = (randomUUID() + randomUUID()).replaceAll('-', '');
+  process.env.PAYMENT_WEBHOOK_SECRET = randomUUID();
+  process.env.ENABLE_EVAL = 'true';
+}
 const name = 'tomato_check_' + randomUUID().replaceAll('-', '');
 const admin = new Client({ connectionString: server.href });
 server.pathname = '/' + name;
@@ -160,6 +179,11 @@ async function verify() {
       );
     }
     migrate();
+    if (simulate) {
+      const { simulateOrders } = await import('../../scripts/simulator/run.js');
+      await simulateOrders(server.href, a, process.argv[3] ?? 'smoke');
+      return;
+    }
     if (process.argv.includes('--support')) {
       const { checkSupport } = await import('../support/verify.js');
       await checkSupport(server.href, a);
