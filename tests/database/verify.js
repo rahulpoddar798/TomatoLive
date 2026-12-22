@@ -160,6 +160,11 @@ async function verify() {
       );
     }
     migrate();
+    if (process.argv.includes('--support')) {
+      const { checkSupport } = await import('../support/verify.js');
+      await checkSupport(server.href, a);
+      return;
+    }
     if (process.argv.includes('--tracking')) {
       const { checkTracking } = await import('../tracking/verify.js');
       await checkTracking(server.href, a);

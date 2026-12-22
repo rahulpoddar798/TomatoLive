@@ -1,6 +1,6 @@
 # Tomato Live progress
 
-**Phase 9 passed locally and publication was approved.** Phase 8 published at 4104902. [Hosted checks](https://github.com/rahulpoddar798/TomatoLive/actions/runs/50898289366) passed. See [tracking](README.md#live-tracking) and [Phase 9 results](#phase-9-integration-and-regression-gate).
+**Phase 10 passed locally and publication was approved.** Phase 9 published at cd91420. [Hosted checks](https://github.com/rahulpoddar798/TomatoLive/actions/runs/50902616139) passed. See [AI support](README.md#ai-support) and [Phase 10 results](#phase-10-integration-and-regression-gate).
 
 ## Phase 1 • Project foundation
 
@@ -483,3 +483,73 @@ All 13 paths matched. The staged secret scan and git diff --cached --check passe
 ### Phase 9 publication
 
 The owner approved the 20 Phase 9 files. Verify the staged paths, whitespace and credential exclusions. Confirm that remote main matches the commit and that the corresponding push workflow passes tracking, regression and database cleanup checks. Phase 10 requires separate approval.
+
+All 20 approved paths matched. Staged credential scan and git diff --cached --check passed. git push origin main and git ls-remote confirmed cd91420374c4b75c2207cb5454d9ce42ca799665. The first job lookup had no step list while queued. Retried after startup. gh run view, gh run watch --exit-status and GitHub job logs confirmed push run 50902616139 for the same SHA. All 12 steps passed in 179 seconds including database cleanup. Jest passed 18/18, Node 9/9 and 44 integration checks passed including all seven tracking checks. No failures or skips. Two esbuild-kit deprecations and the experimental VM modules warning remain. The full suite ran on GitHub and was not repeated locally during publication. Production proxy and full load testing remain pending.
+
+## Phase 10 • AI support
+
+### Acceptance checklist
+
+| # | Task | Evidence required before advancing |
+| --- | --- | --- |
+| 1 | Contract | Match M7, confirm request and response fields, delay policy, privacy and live test constraints with owner. |
+| 2 | Gemini configuration | Validate model and timeout settings, key isolation, disabled or missing credentials and stateless provider requests without real billing. |
+| 3 | Order tools | Test customer ownership before provider calls, cross-order denial, authorized status and ETA, no identifiers or GPS sent externally. |
+| 4 | Delay analysis | Test promise boundaries, timeline evidence, missing facts, stale GPS, terminal orders and each supported classification. |
+| 5 | Native tool calls | Verify both Gemini function declarations, server-bound arguments, restricted tool selection and bounded requests with a test provider. |
+| 6 | Grounding and fallback | Test invalid or invented responses, injection, timeout, quota and outage. Verify answers always use current server facts. |
+| 7 | Customer API | Exercise POST /api/support/ask with JWT, validation, error format, both questions and documented response fields. |
+| 8 | Operations | Verify classification evidence persists, admin-only bounded listing, role denial and privacy. |
+| 9 | Integration and docs | Verify OpenAPI and examples, isolation under concurrent requests, failure cases and no regression in core ordering. |
+| 10 | Live Gemini | With approved credentials, verify both native tool paths on synthetic orders without fallback and record any gaps. |
+| Gate | Regression | Run complete checks, isolated Docker smoke and secret checks. Summarize limitations and await publication and Phase 11 approval. |
+
+### Verification log
+
+- **1 passed.** Owner approved {order_id, question}, {answer, status, eta_seconds, delay_reason, grounded, source} and a single Gemini tool selection with sanitized question input and server-rendered facts. Use on-demand assessments for delay questions, strict lateness after the original promise and UNKNOWN for insufficient evidence. Reviewed Google's function-calling and model documentation, the ownership checks, timeline and existing delay enum. No schema change required.
+
+- **2 passed.** Incremental `tsc -p tsconfig.json --incremental --tsBuildInfoFile dist/phase4.tsbuildinfo`, `docker compose config --quiet` and `node --test tests/support/*.check.js` passed (1 test). Verified offline mode, model allowlist, timeout bounds, no redirects, private header and store=false using a fake transport. Recovered the completed result after turn interruption. No live calls.
+
+- **3 passed.** Incremental tsc and `node --env-file=.env tests/database/verify.js --support` passed on disposable PostGIS. Recovered the finished result after interruption. Verified ownership and role denial, 404, reread after acceptance, ETA, payment and stage history, and stripping IDs, tokens, email and coordinates. No live model requests.
+
+- **4 passed.** Incremental tsc and `node --test tests/support/*.check.js` passed 2/2. Tested exact promise boundary and 1 ms late, payment pending, expired offers, unassigned, kitchen, pickup, delivery, stale GPS, missing history and terminal states. Stale GPS is recorded separately and never attributed as a cause.
+
+- **5 passed.** Incremental tsc and `node --test tests/support/*.check.js` passed 3/3. Inspected mock requests for one sanitized input, two parameterless function declarations and forced selection. Rejected multiple calls, extra arguments, invalid envelopes and unknown names. Zero external requests.
+
+- **6 passed.** Incremental tsc and `node --test tests/support/*.check.js` passed 5/5. Simulated abort after 100 ms, quota exhaustion, invalid JSON, wrong tool, outage and hostile text. Answers used stored status and offer evidence without model-authored text. No external calls.
+
+- **7 passed.** Incremental tsc and `node --env-file=.env tests/database/verify.js --support` passed. Fastify exercised both questions, the six response fields, 400/401/403/404 and error request IDs. No mock provider call occurred before authorization and validation. Two accepted questions made two synthetic calls.
+
+- **8 passed.** Incremental tsc, `node --test tests/support/*.check.js` (5/5) and `node --env-file=.env tests/database/verify.js --support` (3/3) passed. Verified only delay questions create assessments, evidence matches the overdue READY state, 401/403 enforcement, latest 50 cap, and absence of prompts, tokens and GPS coordinates.
+
+- **9 passed with the original mock.** Scoped Prettier, incremental tsc, `node --test tests/support/*.check.js` (5/5) and `node --env-file=.env tests/database/verify.js --support` (4/4) passed, including concurrent owner isolation, fallback followed by cancellation and OpenAPI. No Gemini requests made.
+
+- A preliminary provider returned HTTP 429. The API used fallback and the live selection assertion failed. Switched to Gemini and repeated the offline checks.
+
+- **Gemini adapter verified.** Incremental tsc and `node --test tests/support/provider.check.js` passed 2/2. Verified the fixed Gemini endpoint, isolated credential header, store=false, no use of the other provider key, both parameterless tools and rejection of extra arguments, multiple calls or error envelopes. No live requests.
+
+- **Gemini integration passed offline.** Replaced OpenAI in the support service, provider, Docker configuration, OpenAPI metadata, docs and opt-in live check. `docker compose config --quiet`, scoped Prettier, incremental tsc, `node --test tests/support/*.check.js` (5/5) and `node --env-file=.env tests/database/verify.js --support` (4/4) passed with Gemini fixtures.
+
+- **First regression attempt interrupted by timeouts.** `npm.cmd run check` passed static, build, Jest (18) and existing Node (9) checks before the migration child timed out (ETIMEDOUT). Integration suites did not complete. Concurrent isolated `docker compose up --build -d --wait` timed out waiting for dependencies. The isolated db later reported healthy and the API and worker were still in Created state. No smoke requests ran in this attempt. Retry separately.
+
+- **Docker retry passed.** `docker compose up --no-build -d --wait` reused the isolated build once PostGIS was healthy. Migration and the HTTP smoke passed with provider access disabled. Support tracked payment, acceptance, movement, delivery and admin denial. SSE ETA fell from 459 to 80 seconds with 23 ms observed propagation. `docker compose down --volumes --rmi local` removed the temporary project. The full regression retry started separately.
+
+- **Full Gemini offline regression retry passed.** `npm.cmd run check` exited 0, including lint, formatting, type and migration checks, Jest, Node, database, dispatch, recovery, tracking and support. The support suite passed all five unit and four integration checks. No live requests.
+
+- **10 passed after retry.** `node --env-file=.env tests/database/verify.js --support --live-gemini` encountered HTTP 503 twice with Gemini 3.8 Flash. Both attempts used fallback and failed the live assertion before delay selection. Gemini 3.5 Flash-Lite returned HTTP 200 with source=gemini for both synthetic questions, selecting get_order_tracking and get_delay_analysis once each.
+
+- **Default verified.** Set the adapter, Compose, README and .env.example to gemini-3.5-flash-lite. Checked both documentation files and `docker compose config --format json` with the default and explicit gemini-3.8-flash override. The worker has no Gemini key. Incremental tsc and `node --test tests/support/provider.check.js` passed 2/2, including both outbound model values and invalid configuration rejection. No live calls.
+
+- **Final regression passed.** `npm.cmd run check` exited 0 with provider keys disabled. ESLint, Prettier, type checking, migration checks, build, 18 Jest tests, nine existing Node tests, five support tests and 48 integration checks passed. No skipped tests reported. Existing experimental VM modules warning remains. Verified 19 publication paths against git diff and untracked support files in an ignored local manifest. No changes staged.
+
+### Phase 10 integration and regression gate
+
+- **All ten tasks verified locally.** Gemini 3.5 Flash-Lite is the default. Gemini 3.8 Flash remains an explicit override. The prior two successful live Flash-Lite selections verified tracking and delay analysis on synthetic orders. The final rerun used no live requests because the approved four requests were exhausted. The earlier 503 responses show that availability can vary. The fallback remains enabled.
+- Final isolated `docker compose up --build -d --wait`, `docker compose run --rm --no-deps -T api npm run db:migrate` and container checks passed. Verified the default model inside the API, with real provider credentials disabled. The HTTP probe verified support through payment, assignment, motion and delivery, admin denial and SSE reconnection. Support matched tracking after ETA dropped from 459 to 80 seconds. Removed only the temporary stack with `docker compose down --volumes --rmi local`. `npm.cmd audit` reported zero vulnerabilities.
+- The 19 paths cover the support module, tracking snapshot reuse, configuration, tests, README, OpenAPI and verification log. No migration or new dependency. Production deployment, full simulator load and hosted CI were not run for this local gate. Hosted verification follows publication.
+
+### Phase 10 publication
+
+The owner approved publication of 19 files. Verify the staged paths, whitespace and credential exclusions, then compare the commit with remote main. Confirm the matching push workflow passes support, regression and database cleanup checks. Phase 11 requires separate approval.
+
+- Prepublication verification used `git status -uall`, `git ls-remote origin refs/heads/main`, `git check-ignore` and the approved path list. Local and remote main matched cd91420. The first scan flagged two unchanged references to local directories in existing progress entries. Verified both against HEAD. Check all contents for credentials and all additions for private references before committing.

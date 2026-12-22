@@ -6,6 +6,7 @@ import { PaymentsModule } from './payments/payments.module.js';
 import { LocationModule } from './location/location.module.js';
 import { DispatchModule } from './dispatch/dispatch.module.js';
 import { TrackingModule } from './tracking/tracking.module.js';
+import { SupportModule } from './support/support.module.js';
 
 @Module({
   imports: [
@@ -16,6 +17,7 @@ import { TrackingModule } from './tracking/tracking.module.js';
     LocationModule,
     DispatchModule,
     TrackingModule,
+    SupportModule,
   ],
 })
 export class AppModule {}

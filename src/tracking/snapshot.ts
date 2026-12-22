@@ -25,10 +25,14 @@ interface Row extends Record<string, unknown> {
 export class Snapshots {
   private readonly config = settings(process.env);
   constructor(private readonly database: Database) {}
-  async read(actor: Actor, id: string) {
+  async read(
+    actor: Actor,
+    id: string,
+    connection: Pick<Database['db'], 'execute'> = this.database.db,
+  ) {
     if (actor.role !== 'CUSTOMER') throw new ForbiddenException();
     const [row] = (
-      await this.database.db.execute<Row>(sql`
+      await connection.execute<Row>(sql`
  SELECT o.id,o.customer_id,o.status,o.promised_at,statement_timestamp() AS instant,
  a.id IS NOT NULL AS assigned,l.last_seen_at,ST_Y(l.position) AS lat,ST_X(l.position) AS lng,
  CASE WHEN l.rider_id IS NULL THEN NULL

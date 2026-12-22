@@ -250,7 +250,40 @@ Restaurant acceptance sets `promised_at` once using preparation, pickup, travel 
 
 Configure the API with integer `ETA_PREP_MINUTES` (15), `ETA_PICKUP_MINUTES` (2), `ETA_HANDOFF_MINUTES` (1) and `ETA_SPEED_KMH` (20). Durations allow zero. Speed must be positive. All have a maximum of 1440. Restart the API after changes. Existing promises are retained.
 
+## AI support
+
+Send a customer bearer token to `POST /api/support/ask`. Use the UUID of an order belonging to that customer. The question must contain non-whitespace text and fit within 500 characters.
+
+```json
+{
+  "order_id": "00ae7545-4ee4-4fb7-8869-4e5a339fb26c",
+  "question": "Why is my order late?"
+}
+```
+
+An overdue READY order without an accepted rider or expired offer can return the following response.
+
+```json
+{
+  "answer": "Your order is ready and awaiting a rider. The promised delivery time has passed. No rider has accepted the order yet.",
+  "status": "READY",
+  "eta_seconds": null,
+  "delay_reason": "RIDER_UNAVAILABLE",
+  "grounded": true,
+  "source": "gemini"
+}
+```
+
+For “Where is my order?” the response includes the current stage and ETA when available, with a null delay reason. Use the tracking stream for coordinates. Each request stands alone. The server verifies ownership before inference and rereads the order after tool selection. Gemini receives only recognized English support words. It receives no order record, IDs, GPS or tool results. It selects one parameterless function, `get_order_tracking` or `get_delay_analysis`. The server supplies the authorized order, executes the tool and composes the answer from database facts. Model prose is discarded. `source` identifies how the function was selected. Missing credentials, a timeout, a quota error or an invalid selection use the local fallback. Database and authorization failures remain errors.
+
+Set `GEMINI_API_KEY` privately on the API only. `GEMINI_MODEL` defaults to `gemini-3.5-flash-lite`. Set it to `gemini-3.8-flash` to override the default. `AI_TIMEOUT_MS` defaults to 5000 and accepts 100–15000. Restart the API after changes. Each question makes at most one provider request, with storage disabled. Check provider quotas and billing before enabling it. Leave the key empty for offline operation.
+
+Administrators can read the most recent 50 assessments, newest first, at `GET /api/admin/support/delays`. Each delay inquiry records an assessment with the order ID, classification, evidence and timestamp. These are point-in-time observations. No background scan runs. An active order is late only after its original promise. Missing promises yield unknown timing. Pending payment can still be reported. The classification describes the observed stage. An unassigned rider means nobody has accepted yet. Stale GPS cannot explain a delay by itself. The service makes no claims about traffic, weather or rider supply.
+
 ## Verify
+
+- Run `npm run build` then `npm run test:support` for offline provider tests and isolated PostGIS support checks. The normal suite uses no Gemini quota.
+- With a private Gemini key, verified project quota and permission to use it, run `node --env-file=.env tests/database/verify.js --support --live-gemini` after building. This optional test uses a temporary database and up to two synthetic Gemini requests. It fails if either tool uses fallback.
 
 - After building, run `npm run test:tracking` for isolated PostGIS and live HTTP tests including listener recovery, privacy, ETA, JWT expiry, heartbeat and cleanup. This suite runs in `npm run check`.
 
