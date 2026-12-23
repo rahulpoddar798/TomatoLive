@@ -20,6 +20,7 @@ import { Roles, CurrentActor, SessionExpiry } from '../auth/access.js';
 import type { Actor } from '../auth/tokens.js';
 import { Signals } from './signals.js';
 import { Snapshots } from './snapshot.js';
+import { Metrics } from '../operations/metrics.js';
 
 type State = Awaited<ReturnType<Snapshots['read']>>;
 @Controller('api/orders')
@@ -30,6 +31,7 @@ export class TrackingController implements OnModuleDestroy {
   constructor(
     private readonly signals: Signals,
     private readonly snapshots: Snapshots,
+    private readonly metrics: Metrics,
   ) {}
   onModuleDestroy() {
     this.streams.forEach((close) => close());
@@ -79,9 +81,11 @@ export class TrackingController implements OnModuleDestroy {
     const unsubscribe = await this.signals.subscribe(id, wake).catch(() => {
       throw new ServiceUnavailableException();
     });
+    let release: (() => void) | undefined;
     const close = () => {
       if (closed) return;
       closed = true;
+      release?.();
       clearTimeout(deadline);
       clearTimeout(stale);
       clearInterval(heartbeat);
@@ -150,6 +154,7 @@ export class TrackingController implements OnModuleDestroy {
         'X-Accel-Buffering': 'no',
         'X-Request-Id': reply.request.id,
       });
+      release = this.metrics.opened(reply.elapsedTime);
       deadline = setTimeout(close, expiry - Date.now());
       heartbeat = setInterval(() => {
         write(': heartbeat\n\n');

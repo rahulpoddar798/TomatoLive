@@ -10,10 +10,13 @@ import { Database } from '../database/database.js';
 import { dispatchJobs } from '../database/schema.js';
 import { eligible, timeline } from './dispatch.js';
 import { radiusMeters } from '../location/availability.js';
+import { batchSettings } from './batching.js';
+import { lockRider, pairAccepted } from './routes.js';
 
 @Injectable()
 export class OffersService {
   private readonly radius = radiusMeters(process.env.DISPATCH_RADIUS_METERS);
+  private readonly batching = batchSettings(process.env);
   constructor(private readonly database: Database) {}
   async answer(
     riderId: string,
@@ -46,6 +49,8 @@ export class OffersService {
       await tx.execute(
         sql`SELECT slot_no FROM rider_slots WHERE rider_id=${riderId} AND slot_no=${offer.slot_no} FOR UPDATE`,
       );
+      if (action === 'ACCEPTED' && this.batching.enabled)
+        await lockRider(tx, riderId);
       const valid =
         action !== 'ACCEPTED' ||
         (await eligible(tx, riderId, order.restaurant_id, this.radius));
@@ -72,6 +77,8 @@ export class OffersService {
         'OFFER_' + updated.status,
         updated.status === action ? riderId : undefined,
       );
+      if (updated.status === 'ACCEPTED' && this.batching.enabled)
+        await pairAccepted(tx, riderId, order.id, this.batching);
       if (updated.status === 'ACCEPTED')
         await tx.execute(notifyOrder(order.id));
       if (updated.status !== 'ACCEPTED')

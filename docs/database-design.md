@@ -2,7 +2,7 @@
 
 [Drizzle schema](../src/database/schema.ts) · [Versioned SQL](../migrations/) · [Database checks](../tests/database/verify.js)
 
-PostgreSQL holds the latest location and all durable state. The diagram shows the 16 foreign keys across 13 application tables. The PostGIS catalog and migration ledger are infrastructure tables.
+PostgreSQL holds the latest location and all durable state. The diagram shows the 19 foreign keys across 14 application tables. The PostGIS catalog and migration ledger are infrastructure tables.
 
 ```mermaid
 erDiagram
@@ -17,6 +17,9 @@ erDiagram
     orders ||--o{ idempotency_keys : owns
     orders ||--o{ delay_classifications : explains
     riders ||--o{ rider_slots : provisions
+    riders ||--o| delivery_batches : follows
+    orders ||--o| delivery_batches : first_delivery
+    orders ||--o| delivery_batches : second_delivery
     riders ||--o| rider_locations : reports
     rider_slots ||--o{ dispatch_offers : reserves
     orders ||--o{ dispatch_offers : generates
@@ -71,6 +74,14 @@ Use PostgreSQL READ COMMITTED and Drizzle's transaction callback. Pass the callb
 5. Only retry the whole transaction on serialization failure or deadlock with bounded backoff. Handle unique conflicts according to their named constraint. Re-evaluate candidates after a dispatch conflict.
 
 The worker deletes the claimed job in the processing transaction. Failure rolls back the deletion. A successful reservation creates an expiry job using the exact database deadline. Unavailable work gets a new due time and incremented attempt count. Each expiry targets its original offer ID, so a stale job cannot close a replacement. Rider actions lock the order, offer and slot before answering. A failed eligibility check or late response commits release and requeue before reporting a conflict.
+
+## Two-order transactions
+
+Migration 0003 adds `delivery_batches`. The rider primary key permits one active pair per rider. Two foreign keys reference distinct orders in delivery order. Accepted offers retain their slots. The service verifies matching rider, restaurant, payment and status using those assignments. No new queue job or additional slot is needed.
+
+When pairing is enabled, acceptance locks the rider after its own order, offer and slot, before rechecking eligibility and the deadline. Assigned status changes also lock the rider after their own order and offer. A fresh statement after the rider lock reads the committed route or candidate orders. Status changes lock their order with `FOR NO KEY UPDATE`, which allows a concurrent foreign-key reference while still serializing status updates. Pairing never requests an update lock on the sibling order.
+
+The transaction that accepts the second offer inserts the route. Pickup and delivery checks run under the same rider lock. The first delivery or an allowed cancellation removes the pair. Notifications for both orders are transactional. A rollback keeps the prior route and offer states. The tracking query uses one snapshot for both stops and returns only the requesting customer's data.
 
 ## Dispatch recovery
 

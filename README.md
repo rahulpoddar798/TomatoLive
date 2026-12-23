@@ -40,16 +40,18 @@ In a second terminal run `npm run worker`. Press Ctrl+C in each terminal to stop
 
 ## Settings
 
-| Variable                 | Use                                                                                                                                    |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `PORT`                   | Host HTTP port, default 3000. The Compose API uses port 3000 internally.                                                               |
-| `POSTGRES_PORT`          | Host database port, default 15432. If you change it, also update the port in the host URL.                                             |
-| `POSTGRES_PASSWORD`      | Generated URL-safe local database password. Applied when the database volume is initialized.                                           |
-| `DATABASE_URL`           | Required PostgreSQL URL for the host application and integration tests. Compose supplies an internal URL at `db:5432`.                 |
-| `JWT_SECRET`             | Required signing key. Fresh setup generates 32 random bytes encoded as 64 hexadecimal characters.                                      |
-| `ENABLE_EVAL`            | Defaults to false. Only the literal `true` enables public actor generation.                                                            |
-| `PAYMENT_WEBHOOK_SECRET` | Required provider signing secret. Fresh setup generates an independent random value.                                                   |
-| `DISPATCH_RADIUS_METERS` | Positive integer search radius around the restaurant, default 5000. Set the same value on API and worker. Recreate both after changes. |
+| Variable                   | Use                                                                                                                                    |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                     | Host HTTP port, default 3000. The Compose API uses port 3000 internally.                                                               |
+| `POSTGRES_PORT`            | Host database port, default 15432. If you change it, also update the port in the host URL.                                             |
+| `POSTGRES_PASSWORD`        | Generated URL-safe local database password. Applied when the database volume is initialized.                                           |
+| `DATABASE_URL`             | Required PostgreSQL URL for the host application and integration tests. Compose supplies an internal URL at `db:5432`.                 |
+| `JWT_SECRET`               | Required signing key. Fresh setup generates 32 random bytes encoded as 64 hexadecimal characters.                                      |
+| `ENABLE_EVAL`              | Defaults to false. Only the literal `true` enables public actor generation.                                                            |
+| `PAYMENT_WEBHOOK_SECRET`   | Required provider signing secret. Fresh setup generates an independent random value.                                                   |
+| `DISPATCH_RADIUS_METERS`   | Positive integer search radius around the restaurant, default 5000. Set the same value on API and worker. Recreate both after changes. |
+| `ENABLE_BATCHING`          | API only. Set to `true` to form two-order routes. Defaults to `false`.                                                                 |
+| `BATCH_MAX_DETOUR_SECONDS` | Maximum estimated extra time for either customer when forming a pair, 0–3600 seconds. Default 300.                                     |
 
 Keep the password and URL consistent. Editing the password in the file does not rotate a database user's password in an existing volume. Shell variables take precedence over the file. Keep the generated file local. For a hosted process, inject a private database URL and the assigned port through the host environment. Use a PostGIS-enabled database.
 
@@ -224,6 +226,32 @@ Invalid IDs return 400, missing or invalid credentials 401, unauthorized access 
 
 After rejection or expiry the worker tries the nearest untried eligible rider first. It never repeats a rejected order for that rider. A timed-out rider can be considered again 60 seconds after expiry when no untried candidate qualifies. With nobody available, retries wait 2, 4, 8 and then 15 seconds between attempts while the order remains READY.
 
+## Two-order routes
+
+Apply migration `0003_delivery_batches` before starting this API version, even when batching is disabled. Use `ENABLE_BATCHING=true` on the API to allow new pairs. Restarting with the flag off stops new pair formation. Existing pairs keep their sequence until a member is delivered or cancelled.
+
+Dispatch still selects the nearest eligible rider and reserves one slot per offer. Each acceptance keeps its original deadline and response. On acceptance, a rider with no active pair can combine the new order with an already accepted READY order at the same restaurant. Neither order may have been picked up. The oldest compatible accepted order wins. Extra slots and incompatible orders remain independent.
+
+Both sequences share the approach and pickup. The planner compares PostGIS distances via each first stop against the other customer's direct trip. It adds the extra travel time rounded up to seconds and one handoff buffer. The shortest route within the detour limit wins, with order ID breaking a tie. The limit applies when pairing. Later motion can change the ETA. The estimate uses configured speed and straight-line distances.
+
+The assigned rider can use `GET /api/riders/:id/route` with their bearer token. It returns `{"batch":null}` when there is no active pair. For example, after one pickup, the response can look like this.
+
+```json
+{
+  "batch": {
+    "pickup_order_ids": ["bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb"],
+    "delivery_order_ids": [
+      "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa",
+      "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb"
+    ]
+  }
+}
+```
+
+Use the existing status endpoint for each order. Pick up both in either order and then follow the delivery sequence. An early or out-of-order delivery returns 409. After the first delivery, the remaining assignment continues independently. A permitted cancellation before pickup releases only the cancelled order's slot.
+
+Customer tracking includes the shared pickup until both orders are picked up. The second ETA includes the first stop and its handoff. Both customers receive fresh snapshots when a route changes. The original promises stay fixed. Neither tracking nor support exposes the other customer's order ID or destination.
+
 ## Live tracking
 
 Only the customer who placed the order can open `GET /api/orders/:id/track`. Set `CUSTOMER_TOKEN` and `ORDER_ID` in your shell. In Bash, use the following command to read events as they arrive.
@@ -280,6 +308,51 @@ Set `GEMINI_API_KEY` privately on the API only. `GEMINI_MODEL` defaults to `gemi
 
 Administrators can read the most recent 50 assessments, newest first, at `GET /api/admin/support/delays`. Each delay inquiry records an assessment with the order ID, classification, evidence and timestamp. These are point-in-time observations. No background scan runs. An active order is late only after its original promise. Missing promises yield unknown timing. Pending payment can still be reported. The classification describes the observed stage. An unassigned rider means nobody has accepted yet. Stale GPS cannot explain a delay by itself. The service makes no claims about traffic, weather or rider supply.
 
+## Rate limits
+
+Each API process keeps a separate request allowance for each operation and verified actor. Changing a token, order ID or rider ID keeps the same allowance for that actor. Login and evaluation use the connection's source IP. Health probes, Swagger and the signed payment webhook are exempt. The evaluation endpoint is still disabled unless `ENABLE_EVAL=true`.
+
+The burst is the initial and maximum number of requests. Each admitted request spends one token. Tokens refill continuously up to the maximum. JWT and role checks run first. Validation and ownership checks inside a handler can still consume a token. A new tracking connection spends one token. Subsequent SSE events and heartbeats do not.
+
+| Operation                                                   |   Burst | Time to restore one request |
+| ----------------------------------------------------------- | ------: | --------------------------: |
+| `POST /api/auth/login` per IP                               |      10 |                         6 s |
+| `POST /api/eval/actors` per IP                              |      12 |                         5 s |
+| `GET /api/auth/me` and `GET /api/riders/:id`                | 30 each |                      250 ms |
+| `POST /api/riders/:id/location`                             |      30 |                      500 ms |
+| `GET /api/riders/:id/offers`                                |      30 |                      100 ms |
+| `GET /api/riders/:id/route`                                 |      30 |                      100 ms |
+| `POST /api/riders/:id/offers/:offerId/accept` and `/reject` | 30 each |                      200 ms |
+| `POST /api/orders`                                          |      60 |                      200 ms |
+| `GET /api/orders/:id`                                       |      60 |                      100 ms |
+| `POST /api/orders/:id/status`                               |     120 |                       50 ms |
+| `GET /api/orders/:id/track`                                 |      30 |                         2 s |
+| `POST /api/support/ask`                                     |      20 |                         3 s |
+| `GET /api/admin/support/delays`                             |      20 |                         1 s |
+| `GET /api/admin/metrics`                                    |      10 |                         1 s |
+
+On HTTP 429 the handler has not run. Wait at least the number of whole seconds in `Retry-After` before retrying. Reuse the original idempotency key for the same order creation. A retry does not extend an offer's 30-second deadline. The error body uses the usual request ID.
+
+```json
+{
+  "error": {
+    "code": "TOO_MANY_REQUESTS",
+    "message": "Too Many Requests",
+    "request_id": "<request-id>"
+  }
+}
+```
+
+Each operation holds at most 16,384 identities. When full, new identities receive 429 until an idle entry can be removed. Entries become eligible for removal after a full burst's refill time without a successful debit. Restarting the API clears limits and HTTP counters. Multiple replicas have independent allowances. The server ignores forwarded IP headers, so clients behind the same proxy share the two IP limits. Review proxy trust and shared limits before scaling out.
+
+## Operational metrics
+
+Use an admin bearer token with `GET /api/admin/metrics`. The response is JSON with `Cache-Control: no-store`. Missing or invalid tokens return 401, other roles return 403, and unavailable queue data returns 503. See `/docs` for a sample.
+
+- `http` lists operations seen by this process. Each entry has cumulative `requests`, `client_errors` (4xx), `server_errors` (5xx) and `rate_limited` (the 429 subset of 4xx). `samples` and `p95_ms` cover the latest 256 responses per operation, including errors. Tracking measures time to opening the stream. Labels use route templates, with other paths grouped as `OTHER`. Metrics omit query strings, identities, IPs, credentials and payloads.
+- `active_streams` counts open customer tracking streams on this process. Closing a connection or reaching a terminal status releases the count.
+- `queue` reads the shared PostgreSQL job table on demand. `dispatch_jobs` and `expiry_jobs` include scheduled work. `due_dispatch` and `due_expiry` count jobs due now. `retried_jobs` counts queued rows with attempts above zero. `oldest_due_ms` is zero when no jobs are overdue. Expiry jobs can outlive an offer until the worker rechecks it.
+
 ## Dispatch simulator
 
 Run these commands from the repository root after local setup with the Compose database healthy. Use a loopback `DATABASE_URL` without query parameters and a role allowed to create databases and install PostGIS. Run one profile at a time. Each command builds the project and uses a new temporary database that is dropped on exit through the verifier's cleanup path.
@@ -290,11 +363,12 @@ Run these commands from the repository root after local setup with the Compose d
 | `npm run simulate -- timeout`    | Ignore the first offer for 30 seconds. Require a 409 on late acceptance and delivery by another rider.                                     |
 | `npm run bench:location`         | [Location only](#reproduce-the-location-benchmark), 100 riders and 600 authenticated pings.                                                |
 | `npm run simulate -- saturation` | 100 moving riders, 200 orders, ten concurrent producers. Hold pickups until all 200 slots are reserved and accepted.                       |
+| `npm run simulate -- batching`   | 100 moving riders, 200 nearby deliveries from one kitchen. Verify 100 rider routes, ordered deliveries and route cleanup.                  |
 | `npm run simulate -- load`       | 100 moving riders, 300 order starts scheduled 400 ms apart. Report confirmations at 120 seconds and allow up to 60 more seconds to finish. |
 
 The order profiles use a loopback API on an ephemeral port, temporary JWT and webhook secrets, evaluation actors and a separate dispatch worker. No need to enable evaluation on the development service. The simulator uses HTTP for all domain writes. It creates orders with distinct idempotency keys, signs mock payments, submits restaurant transitions, polls for offers and performs rider acceptance, pickup and delivery. Each customer verifies the final order. No model calls are needed.
 
-The two fleet profiles use ten restaurants, one customer per order and capacity two. They stagger five-second pings over a five-second warmup. Riders with capacity poll once per second. Movement follows a synthetic path near the restaurants. Delivery follows the next ping after pickup, so travel time is compressed. Every tenth order starting with the first has an SSE subscriber. It checks assignment, pickup, changed coordinates and ETA, then terminal privacy and stream closure.
+Only the batching simulator profile enables pairing. It schedules order starts 120 ms apart for one restaurant. Saturation and load use ten restaurants. All three use one customer per order and capacity two. They stagger five-second pings over a five-second warmup. Riders with capacity poll once per second. Movement follows a synthetic path near the restaurants. Delivery follows the next ping after pickup, so travel time is compressed. Every tenth order starting with the first has an SSE subscriber. It checks assignment, pickup, changed coordinates and ETA, then terminal privacy and stream closure.
 
 Read the final JSON line. A nonzero exit indicates failure. The audit checks payments and status history, exactly one completed assignment per order, deadlines and overlapping order or slot reservations, including time spent pending. `reused_slots` counts reservations that used a previously occupied slot. `elapsed_ms` ends at the last customer confirmation and excludes setup, warmup and cleanup. The load profile counts submissions and observed HTTP responses before 120 seconds in `at_cutoff`. `drain_ms` measures the additional time needed to confirm all deliveries.
 
@@ -324,6 +398,8 @@ npm run check
 - `npm run test:dispatch` runs the dispatch suite after a build. It also runs within `npm run check`. It uses a separate temporary PostGIS database, a real 30-second timeout, worker processes, concurrent consumers and competing rider requests.
 - Run `npm run build` then `npm run test:recovery` on a development server with PostGIS and database creation privileges. This suite also runs in `npm run check`. It injects transaction failures, kills its own test processes and races five consumers in a disposable database. See [dispatch recovery](docs/database-design.md#dispatch-recovery) for operator queries and limits.
 - `npm run test:unit` builds and runs configuration and exception tests without a database.
+- After `npm run build`, use `npm run test:operations` for rate limits, admin metrics, queue counts, SSE cleanup and OpenAPI coverage. This runs in `npm run check` with a disposable PostGIS database.
+- After a build, `npm run test:batching` checks detour limits, concurrent acceptance, rollback, rider access, pickup and delivery order, cancellation and both live ETAs. It runs in `npm run check`.
 - `npm run test:integration` starts temporary Node servers on ephemeral loopback ports. Supertest checks real PostGIS readiness, failure behavior, request IDs, log privacy and Swagger. Use a dedicated local test database.
 - `npm run format` writes Prettier changes. `npm run format:check` only checks formatting.
 

@@ -32,7 +32,7 @@ if (simulate) {
   );
   assert.ok(
     process.argv.length <= 4 &&
-      ['smoke', 'timeout', 'saturation', 'load'].includes(
+      ['smoke', 'timeout', 'saturation', 'load', 'batching'].includes(
         process.argv[3] ?? 'smoke',
       ),
     'Unknown simulator profile',
@@ -41,6 +41,7 @@ if (simulate) {
   process.env.JWT_SECRET = (randomUUID() + randomUUID()).replaceAll('-', '');
   process.env.PAYMENT_WEBHOOK_SECRET = randomUUID();
   process.env.ENABLE_EVAL = 'true';
+  process.env.ENABLE_BATCHING = String(process.argv[3] === 'batching');
 }
 const name = 'tomato_check_' + randomUUID().replaceAll('-', '');
 const admin = new Client({ connectionString: server.href });
@@ -182,6 +183,16 @@ async function verify() {
     if (simulate) {
       const { simulateOrders } = await import('../../scripts/simulator/run.js');
       await simulateOrders(server.href, a, process.argv[3] ?? 'smoke');
+      return;
+    }
+    if (process.argv.includes('--batching')) {
+      const { checkBatching } = await import('../batching/verify.js');
+      await checkBatching(server.href, a);
+      return;
+    }
+    if (process.argv.includes('--operations')) {
+      const { checkOperations } = await import('../operations/verify.js');
+      await checkOperations(server.href, a);
       return;
     }
     if (process.argv.includes('--support')) {

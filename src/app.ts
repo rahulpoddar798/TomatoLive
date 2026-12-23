@@ -13,6 +13,7 @@ import { AppModule } from './app.module.js';
 import { EvalModule } from './eval/eval.module.js';
 import { readSettings } from './config/settings.js';
 import { DatabaseModule } from './database/database.module.js';
+import { Metrics } from './operations/metrics.js';
 
 export async function createApp(settings = readSettings(process.env)) {
   const adapter = new FastifyAdapter({
@@ -25,6 +26,12 @@ export async function createApp(settings = readSettings(process.env)) {
     reply.header('X-Request-Id', request.id);
   });
   adapter.getInstance().addHook('onResponse', async (request, reply) => {
+    metrics.completed(
+      request.method,
+      request.routeOptions.url,
+      reply.statusCode,
+      reply.elapsedTime,
+    );
     request.log.info(
       {
         method: request.method,
@@ -46,6 +53,7 @@ export async function createApp(settings = readSettings(process.env)) {
     adapter,
     { rawBody: true, logger: new ConsoleLogger({ json: true }) },
   );
+  const metrics = app.get(Metrics);
   app.useGlobalFilters(new ApiExceptionFilter());
   app.useGlobalPipes(
     new ValidationPipe({

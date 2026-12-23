@@ -57,7 +57,10 @@ export class OrdersController {
   })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiOkResponse({ type: OrderResponse })
-  @ApiConflictResponse({ description: 'Illegal transition or payment pending' })
+  @ApiConflictResponse({
+    description:
+      'Illegal transition, payment pending or delivery out of batch order',
+  })
   @Post(':id/status')
   @HttpCode(200)
   change(

@@ -19,6 +19,8 @@ interface Row extends Record<string, unknown> {
   lat: number | null;
   lng: number | null;
   meters: number | null;
+  pickup_pending: boolean;
+  second_stop: boolean;
 }
 
 @Injectable()
@@ -35,25 +37,39 @@ export class Snapshots {
       await connection.execute<Row>(sql`
  SELECT o.id,o.customer_id,o.status,o.promised_at,statement_timestamp() AS instant,
  a.id IS NOT NULL AS assigned,l.last_seen_at,ST_Y(l.position) AS lat,ST_X(l.position) AS lng,
- CASE WHEN l.rider_id IS NULL THEN NULL
- WHEN o.status='READY' THEN ST_Distance(l.position::geography,r.pickup::geography)+ST_Distance(r.pickup::geography,o.delivery::geography)
- ELSE ST_Distance(l.position::geography,o.delivery::geography) END AS meters
+ route.pickup_pending, b.second_order=o.id AS second_stop,
+ CASE WHEN l.rider_id IS NULL THEN NULL ELSE
+   (CASE WHEN route.pickup_pending THEN
+      ST_Distance(l.position::geography,r.pickup::geography)+ST_Distance(r.pickup::geography,route.stop)
+    ELSE ST_Distance(l.position::geography,route.stop) END)
+    + CASE WHEN b.second_order=o.id THEN ST_Distance(route.stop,o.delivery::geography) ELSE 0 END
+ END AS meters
  FROM orders o JOIN restaurants r ON r.id=o.restaurant_id
  LEFT JOIN dispatch_offers a ON a.order_id=o.id AND a.status='ACCEPTED' AND o.status IN ('READY','PICKED_UP')
  LEFT JOIN rider_locations l ON l.rider_id=a.rider_id AND l.last_seen_at>statement_timestamp()-interval '60 seconds'
+ LEFT JOIN delivery_batches b ON b.rider_id=a.rider_id AND o.id IN (b.first_order,b.second_order)
+ LEFT JOIN orders first_drop ON first_drop.id=b.first_order
+ LEFT JOIN orders last_drop ON last_drop.id=b.second_order
+ CROSS JOIN LATERAL (SELECT coalesce(first_drop.delivery,o.delivery)::geography AS stop,
+    o.status='READY' OR coalesce(first_drop.status='READY' OR last_drop.status='READY',false) AS pickup_pending
+ ) route
  WHERE o.id=${id}`)
     ).rows;
     if (!row) throw new NotFoundException();
     if (row.customer_id !== actor.id) throw new ForbiddenException();
     const now = Date.parse(row.instant);
     const promise = row.promised_at ? new Date(row.promised_at) : null;
-    const seconds = remaining(
+    const estimate = remaining(
       this.config,
-      row.status,
+      row.pickup_pending ? 'READY' : row.status,
       row.meters,
       now,
       promise?.getTime() ?? null,
     );
+    const seconds =
+      estimate !== null && row.second_stop
+        ? estimate + this.config.handoff
+        : estimate;
     return {
       order_id: row.id,
       status: row.status,

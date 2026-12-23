@@ -333,6 +333,24 @@ export const dispatchOffers = pgTable(
   ],
 );
 
+export const deliveryBatches = pgTable(
+  'delivery_batches',
+  {
+    riderId: uuid('rider_id')
+      .primaryKey()
+      .references(() => riders.id),
+    firstOrder: uuid('first_order')
+      .notNull()
+      .references(() => orders.id),
+    secondOrder: uuid('second_order')
+      .notNull()
+      .references(() => orders.id),
+  },
+  (t) => [
+    check('distinct_batch_orders', sql`${t.firstOrder} <> ${t.secondOrder}`),
+  ],
+);
+
 export const dispatchJobs = pgTable(
   'dispatch_jobs',
   {

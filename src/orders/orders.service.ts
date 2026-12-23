@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { notifyOrder } from '../tracking/signals.js';
+import { updateRoute } from '../dispatch/routes.js';
 import { promiseAt, settings } from '../tracking/eta.js';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { requireTransition, type StatusRequest } from './transitions.js';
@@ -80,7 +81,9 @@ export class OrdersService {
         })
         .from(orders)
         .where(eq(orders.id, id))
-        .for('update');
+        // A concurrent pair can take a foreign-key reference to this order
+        // while this transaction waits for the rider. Neither changes its ID.
+        .for('no key update');
       if (!order) throw new NotFoundException();
       const [offer] = await tx
         .select({
@@ -108,6 +111,8 @@ export class OrdersService {
         status,
         order.payment === 'SUCCEEDED',
       );
+      if (offer?.status === 'ACCEPTED')
+        await updateRoute(tx, offer.rider, id.toLowerCase(), status);
       const [updated] = await tx
         .update(orders)
         .set({

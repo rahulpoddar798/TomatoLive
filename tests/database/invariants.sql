@@ -87,7 +87,8 @@ DO $$ BEGIN
  IF (SELECT count(*) FROM pg_constraint WHERE contype='f' AND convalidated AND connamespace='public'::regnamespace
    AND conrelid IN ('orders'::regclass,'order_items'::regclass,'riders'::regclass,'restaurants'::regclass,
    'rider_slots'::regclass,'rider_locations'::regclass,'order_events'::regclass,'payment_events'::regclass,
-   'delay_classifications'::regclass,'idempotency_keys'::regclass,'dispatch_offers'::regclass,'dispatch_jobs'::regclass)) <> 16
+   'delay_classifications'::regclass,'idempotency_keys'::regclass,'dispatch_offers'::regclass,'dispatch_jobs'::regclass,
+   'delivery_batches'::regclass)) <> 19
  THEN RAISE EXCEPTION 'Unexpected number of validated foreign keys'; END IF;
 END $$;
 

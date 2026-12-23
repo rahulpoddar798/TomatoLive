@@ -13,7 +13,9 @@ async function drive(base, api, actors, orders, profile, count) {
   // Seed each rider on their own five-second cadence before submitting orders.
   const warmup = count > 1 ? 5000 : 0;
   const start = performance.now() + warmup;
-  const saturation = profile === 'saturation';
+  const paired = profile === 'batching';
+  const saturation = profile === 'saturation' || paired;
+  let routes = 0;
   const paced = profile === 'load';
   const limit = paced ? windowMs + drainMs : saturation ? 120000 : 45000;
   let accepted = 0,
@@ -41,9 +43,21 @@ async function drive(base, api, actors, orders, profile, count) {
         const motion = await ping(api, rider, point);
         if (active.some((o) => o.picked)) {
           const completed = active.filter((o) => o.picked);
-          await Promise.all(
-            completed.map((order) => deliver(api, order, motion)),
-          );
+          if (paired) {
+            const { batch } = await api('riders/' + rider.id + '/route', rider);
+            assert.deepEqual(batch.pickup_order_ids, []);
+            assert.deepEqual(
+              [...batch.delivery_order_ids].sort(),
+              completed.map((o) => o.id).sort(),
+            );
+            assert.equal(completed.length, 2);
+            for (const id of batch.delivery_order_ids)
+              await deliver(api, orders.get(id), motion);
+            routes++;
+          } else
+            await Promise.all(
+              completed.map((order) => deliver(api, order, motion)),
+            );
           for (const order of completed)
             active.splice(active.indexOf(order), 1);
           delivered += completed.length;
@@ -95,10 +109,10 @@ async function drive(base, api, actors, orders, profile, count) {
     if (warmup) await sleep(Math.max(0, start - performance.now()));
     while (!stopped && next < count) {
       const index = next++;
-      if (paced) {
-        await sleep(
-          Math.max(0, start + (index * windowMs) / count - performance.now()),
-        );
+      if (paced || paired) {
+        // One kitchen in the paired case must sustain two status calls per order.
+        const interval = paired ? 120 : windowMs / count;
+        await sleep(Math.max(0, start + index * interval - performance.now()));
         if (stopped) return;
       }
       await prepare(
@@ -106,7 +120,10 @@ async function drive(base, api, actors, orders, profile, count) {
         orders,
         actors.customers[index],
         actors.restaurants[index % actors.restaurants.length],
-        { lat: near.lat + 0.006, lng: near.lng },
+        {
+          lat: near.lat + 0.006,
+          lng: near.lng + (paired ? index * 0.000005 : 0),
+        },
         index % 10 === 0,
       );
     }
@@ -118,6 +135,7 @@ async function drive(base, api, actors, orders, profile, count) {
     return {
       elapsed_ms: Math.ceil(Math.max(...all.map((o) => o.confirmed)) - start),
       ...(paced ? cutoff(all, start) : {}),
+      ...(paired ? { routes } : {}),
     };
   } finally {
     stopped = true;
@@ -168,10 +186,14 @@ export async function simulateOrders(databaseUrl, db, profile) {
     const api = client(base, metrics);
     await withWorker(databaseUrl, async () => {
       const count =
-        profile === 'load' ? 300 : profile === 'saturation' ? 200 : 1;
+        profile === 'load'
+          ? 300
+          : ['saturation', 'batching'].includes(profile)
+            ? 200
+            : 1;
       const batch = {
         riders: count > 1 ? 100 : 2,
-        restaurants: count > 1 ? 10 : 1,
+        restaurants: count > 1 && profile !== 'batching' ? 10 : 1,
         customers: count,
         near,
         rider_capacity: 2,
@@ -188,7 +210,15 @@ export async function simulateOrders(databaseUrl, db, profile) {
       const clock = await drive(base, api, actors, orders, profile, count);
       assert.equal(orders.size, count);
       const summary = await audit(db, orders, actors.riders);
-      if (profile === 'saturation') assert.equal(summary.peak_slots, 200);
+      if (profile === 'saturation' || profile === 'batching')
+        assert.equal(summary.peak_slots, 200);
+      if (profile === 'batching') {
+        assert.equal(clock.routes, 100);
+        assert.equal(
+          (await db.query('SELECT rider_id FROM delivery_batches')).rowCount,
+          0,
+        );
+      }
       if (profile === 'load') assert.ok(summary.reused_slots >= 100);
       assert.equal(summary.expired, profile === 'timeout' ? 1 : 0);
       const observed = [...orders.values()].filter((o) => o.track);
