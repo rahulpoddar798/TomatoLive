@@ -403,6 +403,30 @@ On Windows with Docker PostGIS, the paced run submitted and readied 300 orders b
 
 During saturation, one run returned HTTP 500 on delivery. Two instrumented reruns each verified 200 simultaneous reservations and 200 completed deliveries, with acceptance and location above their p95 targets. The final uninstrumented run delivered 200/200 in 18.557 seconds. Location p95 was 204.09 ms and the other three timings met their targets. The cause of the earlier error remains open. These measurements include a local client sharing a Node process with the API. See [the phase log](PROGRESS.md#phase-11--simulator-and-performance) for individual results.
 
+## Local deployment rehearsal
+
+Run from the repository root with dependencies installed, a local Docker engine and Compose available. The test uses a separate project, random loopback ports, a new PostGIS volume and temporary signing keys. It does not use the development `.env` or call Gemini.
+
+```sh
+docker pull postgis/postgis:17-3.5
+docker build -t tomato-rehearsal:local .
+node tests/deployment/rehearsal.js tomato-rehearsal:local
+```
+
+The test checks the production image, applies migrations twice, verifies health and docs, then queues a paid order with dispatch stopped. It restarts the database, API and worker, accepts the resulting offer and verifies tracking, movement, ETA and delivery. The test removes its own containers, network and volume on exit. Local images remain available for reuse. This check runs separately from `npm run check`. Public HTTPS, proxy streaming and hosted restart behavior still need verification on the target host.
+
+### Render Free evaluation
+
+The [Render runbook](docs/render-free.md) covers the temporary evaluation environment, budget checks, release approvals and rollback. [render.yaml](render.yaml) enables the public actor factory. Use synthetic data only. The API and worker share one web container and both pause during idle spin-down.
+
+After building the image above, run the combined startup and recovery exercise locally.
+
+```sh
+node tests/deployment/rehearsal.js tomato-rehearsal:local --render
+```
+
+This mode reads the Blueprint command, flags and readiness path, exercises port 10000, checks a failed migration connection and tests recovery after the dispatch worker exits. Docker limits approximate Free compute. Allow several minutes. The local test cannot establish hosted throughput, billing eligibility or uninterrupted dispatch.
+
 ## Verify
 
 - After a build, `npm run test:surge` checks local pressure, radius boundaries, retry timing, API responses, metrics, worker races and interaction with batching on a disposable database. It runs in `npm run check`.

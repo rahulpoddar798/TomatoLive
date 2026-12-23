@@ -1,0 +1,33 @@
+# Temporary evaluation only. Review workspace usage and billing before applying.
+services:
+  - type: web
+    name: tomato-live-eval
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    autoDeployTrigger: 'off'
+    dockerCommand: node dist/render.js
+    healthCheckPath: /health/ready
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: tomato-live-eval-db
+          property: connectionString
+      - key: JWT_SECRET
+        sync: false
+      - key: PAYMENT_WEBHOOK_SECRET
+        sync: false
+      - key: ENABLE_EVAL
+        value: 'true'
+      - key: ENABLE_BATCHING
+        value: 'false'
+      - key: ENABLE_SURGE
+        value: 'false'
+
+databases:
+  - name: tomato-live-eval-db
+    plan: free
+    region: singapore
+    postgresMajorVersion: '17'
+    ipAllowList: []

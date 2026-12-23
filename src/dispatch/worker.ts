@@ -7,6 +7,14 @@ import { repair } from './repair.js';
 
 const database = new Database(readSettings(process.env).databaseUrl);
 const dispatcher = new Dispatcher(database);
+// A combined cold start can take longer than the 30-second offer window.
+let waitingForApi = process.argv.includes('--wait-for-api');
+if (waitingForApi) {
+  if (!process.connected) throw new Error('Missing API supervisor');
+  process.once('message', (message) => {
+    if (message === 'api-listening') waitingForApi = false;
+  });
+}
 let stopping = false;
 function stop() {
   stopping = true;
@@ -31,6 +39,11 @@ async function run() {
         }
         initialized = true;
         console.log('Dispatch worker ready');
+        if (waitingForApi) process.send?.('dispatch-ready');
+      }
+      if (waitingForApi) {
+        await sleep(100);
+        continue;
       }
       if (Date.now() >= nextRepair) {
         nextRepair = Date.now() + 15000;
@@ -59,4 +72,6 @@ try {
 } finally {
   await database.onApplicationShutdown();
   console.log('Dispatch worker stopped');
+  // The disconnect listener otherwise keeps a forked worker alive after SIGTERM.
+  if (process.connected) process.disconnect();
 }
