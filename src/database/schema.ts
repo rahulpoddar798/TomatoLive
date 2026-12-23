@@ -1,5 +1,7 @@
 import { sql, type SQLWrapper } from 'drizzle-orm';
 import {
+  bigint,
+  boolean,
   pgEnum,
   pgTable,
   uuid,
@@ -149,6 +151,9 @@ export const orders = pgTable(
     unique('order_amount').on(t.id, t.total),
     unique('order_owner').on(t.customerId, t.id),
     index('restaurant_orders').on(t.restaurantId, t.createdAt),
+    index('ready_by_pickup')
+      .on(t.restaurantId, t.id)
+      .where(sql`${t.status} = 'READY' AND ${t.paymentStatus} = 'SUCCEEDED'`),
   ],
 );
 
@@ -294,6 +299,8 @@ export const dispatchOffers = pgTable(
     riderId: uuid('rider_id').notNull(),
     slotNo: integer('slot_no').notNull(),
     status: offerStatus('status').notNull().default('PENDING'),
+    radiusMeters: bigint('radius_meters', { mode: 'number' }),
+    surge: boolean('surge').notNull().default(false),
     offeredAt: time('offered_at')
       .notNull()
       .default(sql`statement_timestamp()`),
@@ -310,6 +317,14 @@ export const dispatchOffers = pgTable(
       foreignColumns: [riderSlots.riderId, riderSlots.slotNo],
     }),
     unique('offer_order').on(t.orderId, t.id),
+    check(
+      'valid_offer_radius',
+      sql`(${t.radiusMeters} IS NULL AND NOT ${t.surge}) OR
+        (${t.radiusMeters} IS NOT NULL AND ${t.radiusMeters} BETWEEN 1 AND 9007199254740991)`,
+    ),
+    index('recent_surge_offers')
+      .on(t.offeredAt)
+      .where(sql`${t.surge}`),
     check(
       'valid_window',
       sql`${t.expiresAt} > ${t.offeredAt} AND

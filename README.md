@@ -50,6 +50,10 @@ In a second terminal run `npm run worker`. Press Ctrl+C in each terminal to stop
 | `ENABLE_EVAL`              | Defaults to false. Only the literal `true` enables public actor generation.                                                            |
 | `PAYMENT_WEBHOOK_SECRET`   | Required provider signing secret. Fresh setup generates an independent random value.                                                   |
 | `DISPATCH_RADIUS_METERS`   | Positive integer search radius around the restaurant, default 5000. Set the same value on API and worker. Recreate both after changes. |
+| `ENABLE_SURGE`             | Worker only. Use `true` to allow a second search during a shortage. Defaults to `false`.                                               |
+| `SURGE_MIN_WAITING`        | Worker only. Minimum waiting orders within the normal radius, positive integer, default 3.                                             |
+| `SURGE_RADIUS_METERS`      | Worker only. Maximum total search radius, positive integer, default 8000. Must exceed the normal radius when enabled.                  |
+| `SURGE_RETRY_CAP_SECONDS`  | Worker only. Integer from 4 to 15, default 5. Caps no-match retries during a shortage.                                                 |
 | `ENABLE_BATCHING`          | API only. Set to `true` to form two-order routes. Defaults to `false`.                                                                 |
 | `BATCH_MAX_DETOUR_SECONDS` | Maximum estimated extra time for either customer when forming a pair, 0–3600 seconds. Default 300.                                     |
 
@@ -226,6 +230,17 @@ Invalid IDs return 400, missing or invalid credentials 401, unauthorized access 
 
 After rejection or expiry the worker tries the nearest untried eligible rider first. It never repeats a rejected order for that rider. A timed-out rider can be considered again 60 seconds after expiry when no untried candidate qualifies. With nobody available, retries wait 2, 4, 8 and then 15 seconds between attempts while the order remains READY.
 
+## Surge-aware assignment
+
+Apply migrations through `0004_surge_dispatch` before starting this API and worker, even with surge disabled. Start the updated API before enabling surge on workers. Set `ENABLE_SURGE=true` on the worker and restart it to allow expansion. No prices, customer promises or evaluator payloads change.
+
+1. Search within the normal radius first. If the worker reserves a slot, it skips the pressure query.
+2. If no slot was reserved and surge is enabled, count waiting orders and free slots within the normal radius of this restaurant. Include orders at nearby restaurants based on pickup location. Count only paid READY orders without a pending or accepted offer. A rider with two free slots contributes two if their last ping is less than 60 seconds old.
+3. Expand only when waiting orders meet the minimum and outnumber free slots. The second search uses the same nearest-rider ordering, rejection history, cooldown and capacity checks. With the defaults, three waiting orders and no local slots allow an offer to a rider 6 km away. Once only two orders are waiting, the next dispatch attempt stays within 5 km.
+4. If still unmatched during a shortage, retry after 2, 4, then at most 5 seconds by default. Each attempt checks pressure afresh. Existing retry counts carry over when pressure falls. Database errors keep the original failure backoff.
+
+Each offer keeps its own radius for 30 seconds. The API checks the latest location against that stored limit, even if pressure drops or surge is disabled. Pre-migration offers use the API's normal radius. An expanded assignment can increase travel time. The ETA uses the rider's live position. See [operational metrics](#operational-metrics) for offer outcomes.
+
 ## Two-order routes
 
 Apply migration `0003_delivery_batches` before starting this API version, even when batching is disabled. Use `ENABLE_BATCHING=true` on the API to allow new pairs. Restarting with the flag off stops new pair formation. Existing pairs keep their sequence until a member is delivered or cancelled.
@@ -353,6 +368,8 @@ Use an admin bearer token with `GET /api/admin/metrics`. The response is JSON wi
 - `active_streams` counts open customer tracking streams on this process. Closing a connection or reaching a terminal status releases the count.
 - `queue` reads the shared PostgreSQL job table on demand. `dispatch_jobs` and `expiry_jobs` include scheduled work. `due_dispatch` and `due_expiry` count jobs due now. `retried_jobs` counts queued rows with attempts above zero. `oldest_due_ms` is zero when no jobs are overdue. Expiry jobs can outlive an offer until the worker rechecks it.
 
+- `surge` covers expanded offers created in the last 15 minutes across all workers. `offered` counts them all, `accepted` counts those ever accepted, `pending` counts those awaiting a response before the deadline, and `expired` includes overdue pending offers even before cleanup. These counts omit ordinary offers. Rejected and cancelled offers remain in the total.
+
 ## Dispatch simulator
 
 Run these commands from the repository root after local setup with the Compose database healthy. Use a loopback `DATABASE_URL` without query parameters and a role allowed to create databases and install PostGIS. Run one profile at a time. Each command builds the project and uses a new temporary database that is dropped on exit through the verifier's cleanup path.
@@ -364,6 +381,8 @@ Run these commands from the repository root after local setup with the Compose d
 | `npm run bench:location`         | [Location only](#reproduce-the-location-benchmark), 100 riders and 600 authenticated pings.                                                |
 | `npm run simulate -- saturation` | 100 moving riders, 200 orders, ten concurrent producers. Hold pickups until all 200 slots are reserved and accepted.                       |
 | `npm run simulate -- batching`   | 100 moving riders, 200 nearby deliveries from one kitchen. Verify 100 rider routes, ordered deliveries and route cleanup.                  |
+| `npm run simulate -- shortage`   | 200 orders and 100 moving riders. Only 20 are within 5 km. Surge off.                                                                      |
+| `npm run simulate -- surge`      | Same workload with surge on. Check expanded offers, saved radii and rider eligibility.                                                     |
 | `npm run simulate -- load`       | 100 moving riders, 300 order starts scheduled 400 ms apart. Report confirmations at 120 seconds and allow up to 60 more seconds to finish. |
 
 The order profiles use a loopback API on an ephemeral port, temporary JWT and webhook secrets, evaluation actors and a separate dispatch worker. No need to enable evaluation on the development service. The simulator uses HTTP for all domain writes. It creates orders with distinct idempotency keys, signs mock payments, submits restaurant transitions, polls for offers and performs rider acceptance, pickup and delivery. Each customer verifies the final order. No model calls are needed.
@@ -374,13 +393,19 @@ Read the final JSON line. A nonzero exit indicates failure. The audit checks pay
 
 Latency summaries use nearest-rank percentiles in milliseconds. READY to first offer uses PostgreSQL event and offer times. Acceptance and location include HTTP response parsing. Tracking measures from ping submission to reading the corresponding SSE snapshot. Location includes warmup requests. Advisory p95 goals are under 2,000 ms for the first offer when capacity is free, 300 ms for acceptance, 200 ms for location and 1,000 ms for tracking. `p95_misses` names missed goals. Any unexpected HTTP result, missed arrival window, failed lifecycle or invariant violation fails the run. `npm run check` includes the simulator audit and timing unit tests. Run the profiles separately for performance evidence.
 
+For a shortage comparison, run `shortage` and `surge` separately. Both use 10 restaurants, 200 order starts from ten producers, 20 nearby riders and 80 moving roughly 6–7.6 km from the restaurants. Each rider has two slots. Both profiles pin the default surge thresholds, disable batching and report `expanded_offers`. Compare READY-to-offer latency, slot reuse and time to delivery. Each run has independent randomized pickup locations within 500 m of the center. Only the `surge` profile enables expansion. The simulated travel time is compressed. These tests measure dispatch and API behavior. Real delivery times will vary.
+
 ### Local observations
+
+In two local shortage comparisons, p95 READY-to-offer time was 15.41–15.58 s with expansion disabled and 0.53–0.60 s with it enabled. Each completed profile delivered all 200 orders. One additional surge attempt failed with HTTP 500 during offer polling. Two diagnostic reruns passed without a conclusive cause. Acceptance, location and tracking latency varied across runs. See the [full Phase 14 record](PROGRESS.md#phase-14--surge-aware-assignment) before interpreting these timings.
 
 On Windows with Docker PostGIS, the paced run submitted and readied 300 orders by 120 seconds. Customers had confirmed 288 deliveries. All 300 completed after another 5.136 seconds with 219 slot reuses and no assignment violations. The p95 values were 277.13 ms to first offer, 283.75 ms for acceptance, 218.18 ms for location and 123.30 ms for 30 tracking samples. Location exceeded its target.
 
 During saturation, one run returned HTTP 500 on delivery. Two instrumented reruns each verified 200 simultaneous reservations and 200 completed deliveries, with acceptance and location above their p95 targets. The final uninstrumented run delivered 200/200 in 18.557 seconds. Location p95 was 204.09 ms and the other three timings met their targets. The cause of the earlier error remains open. These measurements include a local client sharing a Node process with the API. See [the phase log](PROGRESS.md#phase-11--simulator-and-performance) for individual results.
 
 ## Verify
+
+- After a build, `npm run test:surge` checks local pressure, radius boundaries, retry timing, API responses, metrics, worker races and interaction with batching on a disposable database. It runs in `npm run check`.
 
 - Run `npm run build` then `npm run test:support` for offline provider tests and isolated PostGIS support checks. The normal suite uses no Gemini quota.
 - With a private Gemini key, verified project quota and permission to use it, run `node --env-file=.env tests/database/verify.js --support --live-gemini` after building. This optional test uses a temporary database and up to two synthetic Gemini requests. It fails if either tool uses fallback.

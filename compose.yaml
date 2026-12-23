@@ -62,6 +62,10 @@ services:
         condition: service_healthy
     environment:
       DISPATCH_RADIUS_METERS: ${DISPATCH_RADIUS_METERS-5000}
+      ENABLE_SURGE: ${ENABLE_SURGE-false}
+      SURGE_MIN_WAITING: ${SURGE_MIN_WAITING-3}
+      SURGE_RADIUS_METERS: ${SURGE_RADIUS_METERS-8000}
+      SURGE_RETRY_CAP_SECONDS: ${SURGE_RETRY_CAP_SECONDS-5}
       DATABASE_URL: 'postgresql://tomato:${POSTGRES_PASSWORD:?Set a URL-safe POSTGRES_PASSWORD in .env}@db:5432/tomato'
 volumes:
   pgdata:

@@ -12,8 +12,7 @@ export function radiusMeters(value: string | undefined) {
   return radius;
 }
 
-// A candidate snapshot only. Dispatch must recheck eligibility under lock.
-export function candidates(restaurantId: string, radius: number) {
+export function nearbyRiders(restaurantId: string, radius: number) {
   return sql`
  SELECT rider_id, ST_Distance(position::geography, pickup::geography) AS distance_m
  FROM rider_locations
@@ -21,7 +20,12 @@ export function candidates(restaurantId: string, radius: number) {
  WHERE ${online}
  -- Pad the index filter for geodesic roundoff. The distance check sets the actual boundary.
  AND ST_DWithin(position::geography, pickup::geography, ${radius + 0.001})
- AND ST_Distance(position::geography, pickup::geography) <= ${radius}
+ AND ST_Distance(position::geography, pickup::geography) <= ${radius}`;
+}
+
+// A candidate snapshot only. Dispatch must recheck eligibility under lock.
+export function candidates(restaurantId: string, radius: number) {
+  return sql`${nearbyRiders(restaurantId, radius)}
  AND EXISTS (
    SELECT 1 FROM rider_slots s WHERE s.rider_id=rider_locations.rider_id
    AND NOT EXISTS (

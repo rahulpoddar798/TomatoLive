@@ -42,8 +42,12 @@ export class OffersService {
       if (order.status !== 'READY' || order.payment_status !== 'SUCCEEDED')
         throw new ConflictException();
       const [offer] = (
-        await tx.execute<{ slot_no: number; status: string }>(sql`
- SELECT slot_no,status FROM dispatch_offers WHERE id=${offerId} AND rider_id=${riderId} FOR UPDATE`)
+        await tx.execute<{
+          slot_no: number;
+          status: string;
+          radius: number | null;
+        }>(sql`
+ SELECT slot_no,status,radius_meters::float8 AS radius FROM dispatch_offers WHERE id=${offerId} AND rider_id=${riderId} FOR UPDATE`)
       ).rows;
       if (!offer || offer.status !== 'PENDING') throw new ConflictException();
       await tx.execute(
@@ -53,7 +57,12 @@ export class OffersService {
         await lockRider(tx, riderId);
       const valid =
         action !== 'ACCEPTED' ||
-        (await eligible(tx, riderId, order.restaurant_id, this.radius));
+        (await eligible(
+          tx,
+          riderId,
+          order.restaurant_id,
+          offer.radius ?? this.radius,
+        ));
       const decision = valid ? action : 'CANCELLED';
       // Use one database instant for the deadline and the stored timestamp.
       const [updated] = (

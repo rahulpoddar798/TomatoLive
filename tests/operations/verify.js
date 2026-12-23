@@ -185,6 +185,12 @@ export async function checkOperations(databaseUrl, db) {
     };
     const initial = await read();
     assert.equal(initial.active_streams, 0);
+    assert.deepEqual(initial.surge, {
+      offered: 0,
+      accepted: 0,
+      pending: 0,
+      expired: 0,
+    });
     assert.deepEqual(initial.queue, {
       dispatch_jobs: 0,
       due_dispatch: 0,
@@ -317,6 +323,13 @@ export async function checkOperations(databaseUrl, db) {
     }
     assert.deepEqual(documented, new Set(policies.keys()));
     assert.deepEqual(paths[path].get.security, [{ bearer: [] }]);
+    assert.deepEqual(
+      Object.keys(
+        paths[path].get.responses[200].content['application/json'].schema
+          .example.surge,
+      ).sort(),
+      Object.keys(initial.surge).sort(),
+    );
     assert.ok(
       paths[path].get.responses[200].content['application/json'].schema.example
         .queue,

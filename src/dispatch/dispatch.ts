@@ -1,8 +1,14 @@
 import { sql } from 'drizzle-orm';
 import type { Database } from '../database/database.js';
 import { dispatchJobs, orderEvents } from '../database/schema.js';
-import { candidates, radiusMeters } from '../location/availability.js';
-import { runNext, recoverableClaim, delaySeconds, type Tx } from './queue.js';
+import { candidates } from '../location/availability.js';
+import { runNext, recoverableClaim, type Tx } from './queue.js';
+import {
+  noMatchDelay,
+  surgeSettings,
+  underPressure,
+  zoneCounts,
+} from './surge.js';
 
 export async function eligible(
   tx: Tx,
@@ -36,7 +42,7 @@ export async function timeline(
 }
 
 export class Dispatcher {
-  private readonly radius = radiusMeters(process.env.DISPATCH_RADIUS_METERS);
+  private readonly policy = surgeSettings(process.env);
   constructor(private readonly database: Database) {}
   processOne(warn?: (message: string) => void) {
     const handle: Parameters<typeof runNext>[1] = async (
@@ -67,14 +73,22 @@ export class Dispatcher {
         sql`SELECT id FROM dispatch_offers WHERE order_id=${orderId} AND status IN ('PENDING','ACCEPTED') FOR UPDATE`,
       );
       if (active.rows.length) return;
-      const reserved = await this.reserve(tx, orderId, restaurantId);
+      const { radius, maximum, enabled } = this.policy;
+      let reserved = await this.reserve(tx, orderId, restaurantId, radius);
+      let pressure = false;
+      if (!reserved && enabled) {
+        const counts = await zoneCounts(tx, restaurantId, radius);
+        pressure = underPressure(this.policy, counts.waiting, counts.free);
+        if (pressure)
+          reserved = await this.reserve(tx, orderId, restaurantId, maximum);
+      }
       if (!reserved) {
         // The order lock serializes retries. Never lock a sibling job held by another worker.
         const other = await tx.execute(
           sql`SELECT 1 FROM dispatch_jobs WHERE order_id=${orderId} AND kind='DISPATCH' LIMIT 1`,
         );
         if (other.rows.length) return;
-        const seconds = delaySeconds(job.attempts);
+        const seconds = noMatchDelay(this.policy, pressure, job.attempts);
         await tx.insert(dispatchJobs).values({
           orderId,
           kind: 'DISPATCH',
@@ -88,12 +102,21 @@ export class Dispatcher {
       : runNext(this.database, handle);
   }
 
-  private async reserve(tx: Tx, orderId: string, restaurantId: string) {
+  private async reserve(
+    tx: Tx,
+    orderId: string,
+    restaurantId: string,
+    radius: number,
+  ) {
     // Competing orders can take another free slot without waiting on this one.
     const [slot] = (
-      await tx.execute<{ rider_id: string; slot_no: number }>(sql`
- SELECT s.rider_id,s.slot_no
- FROM (${candidates(restaurantId, this.radius)}) c
+      await tx.execute<{
+        rider_id: string;
+        slot_no: number;
+        distance_m: number;
+      }>(sql`
+ SELECT s.rider_id,s.slot_no,c.distance_m
+ FROM (${candidates(restaurantId, radius)}) c
  JOIN rider_slots s ON s.rider_id=c.rider_id
  LEFT JOIN (
  SELECT rider_id,bool_or(status='REJECTED') AS rejected,
@@ -106,16 +129,17 @@ export class Dispatcher {
  ORDER BY history.rider_id IS NOT NULL,c.distance_m,s.rider_id,s.slot_no
  LIMIT 1 FOR UPDATE OF s SKIP LOCKED`)
     ).rows;
-    if (
-      !slot ||
-      !(await eligible(tx, slot.rider_id, restaurantId, this.radius))
-    )
+    if (!slot) return false;
+    // A local slot might have opened between the two searches.
+    const surge = slot.distance_m > this.policy.radius;
+    const offerRadius = surge ? radius : this.policy.radius;
+    if (!(await eligible(tx, slot.rider_id, restaurantId, offerRadius)))
       return false;
     // A changed slot between the candidate snapshot and lock acquisition loses to the unique index.
     const saved = await tx.execute(sql`
  WITH offered AS (
- INSERT INTO dispatch_offers(order_id,rider_id,slot_no)
- VALUES (${orderId},${slot.rider_id},${slot.slot_no})
+ INSERT INTO dispatch_offers(order_id,rider_id,slot_no,radius_meters,surge)
+ VALUES (${orderId},${slot.rider_id},${slot.slot_no},${offerRadius},${surge})
  ON CONFLICT DO NOTHING RETURNING id,order_id,expires_at
  )
  INSERT INTO dispatch_jobs(kind,order_id,offer_id,run_at)

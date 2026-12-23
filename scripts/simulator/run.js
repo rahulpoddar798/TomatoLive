@@ -8,6 +8,9 @@ import { withWorker } from '../../tests/dispatch/worker.js';
 import { audit, timings, cutoff, misses, windowMs, drainMs } from './audit.js';
 
 const near = { lat: 12.97, lng: 77.59 };
+const limitedSupply = (profile) =>
+  profile === 'shortage' || profile === 'surge';
+const localRiders = 20;
 
 async function drive(base, api, actors, orders, profile, count) {
   // Seed each rider on their own five-second cadence before submitting orders.
@@ -17,7 +20,11 @@ async function drive(base, api, actors, orders, profile, count) {
   const saturation = profile === 'saturation' || paired;
   let routes = 0;
   const paced = profile === 'load';
-  const limit = paced ? windowMs + drainMs : saturation ? 120000 : 45000;
+  const limit = paced
+    ? windowMs + drainMs
+    : saturation || limitedSupply(profile)
+      ? 120000
+      : 45000;
   let accepted = 0,
     delivered = 0;
   let ignored;
@@ -36,8 +43,10 @@ async function drive(base, api, actors, orders, profile, count) {
       );
       if (tick % 5 === 0) {
         const step = tick / 5;
+        // The outer group stays 6–7.6 km north of all randomized pickups.
+        const extra = limitedSupply(profile) && i >= localRiders ? 0.06 : 0;
         const point = {
-          lat: near.lat + (10 - Math.abs((step % 20) - 10)) * 0.0003,
+          lat: near.lat + extra + (10 - Math.abs((step % 20) - 10)) * 0.0003,
           lng: near.lng + i * 0.00001,
         };
         const motion = await ping(api, rider, point);
@@ -188,7 +197,8 @@ export async function simulateOrders(databaseUrl, db, profile) {
       const count =
         profile === 'load'
           ? 300
-          : ['saturation', 'batching'].includes(profile)
+          : ['saturation', 'batching'].includes(profile) ||
+              limitedSupply(profile)
             ? 200
             : 1;
       const batch = {
@@ -210,6 +220,24 @@ export async function simulateOrders(databaseUrl, db, profile) {
       const clock = await drive(base, api, actors, orders, profile, count);
       assert.equal(orders.size, count);
       const summary = await audit(db, orders, actors.riders);
+      if (limitedSupply(profile)) {
+        const outer = new Set(
+          actors.riders.slice(localRiders).map((rider) => rider.id),
+        );
+        const { rows } = await db.query(
+          'SELECT rider_id,surge,radius_meters::int AS radius FROM dispatch_offers',
+        );
+        let expanded = 0;
+        for (const row of rows) {
+          assert.equal(row.surge, outer.has(row.rider_id));
+          assert.equal(row.radius, row.surge ? 8000 : 5000);
+          if (row.surge) expanded++;
+        }
+        assert.equal(expanded > 0, profile === 'surge');
+        if (profile === 'shortage')
+          assert.ok(summary.peak_slots <= localRiders * 2);
+        summary.expanded_offers = expanded;
+      }
       if (profile === 'saturation' || profile === 'batching')
         assert.equal(summary.peak_slots, 200);
       if (profile === 'batching') {

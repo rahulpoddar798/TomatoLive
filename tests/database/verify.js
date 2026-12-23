@@ -23,6 +23,8 @@ const queryFile = readFileSync(
   'utf8',
 );
 const server = new URL(process.env.DATABASE_URL);
+// Existing profiles exercise the baseline even when a developer enables surge locally.
+process.env.ENABLE_SURGE = 'false';
 const simulate = process.argv[2] === '--simulate';
 if (simulate) {
   assert.ok(
@@ -32,9 +34,15 @@ if (simulate) {
   );
   assert.ok(
     process.argv.length <= 4 &&
-      ['smoke', 'timeout', 'saturation', 'load', 'batching'].includes(
-        process.argv[3] ?? 'smoke',
-      ),
+      [
+        'smoke',
+        'timeout',
+        'saturation',
+        'load',
+        'batching',
+        'shortage',
+        'surge',
+      ].includes(process.argv[3] ?? 'smoke'),
     'Unknown simulator profile',
   );
   process.env.GEMINI_API_KEY = '';
@@ -42,6 +50,15 @@ if (simulate) {
   process.env.PAYMENT_WEBHOOK_SECRET = randomUUID();
   process.env.ENABLE_EVAL = 'true';
   process.env.ENABLE_BATCHING = String(process.argv[3] === 'batching');
+  if (['shortage', 'surge'].includes(process.argv[3])) {
+    Object.assign(process.env, {
+      ENABLE_SURGE: String(process.argv[3] === 'surge'),
+      DISPATCH_RADIUS_METERS: '5000',
+      SURGE_RADIUS_METERS: '8000',
+      SURGE_MIN_WAITING: '3',
+      SURGE_RETRY_CAP_SECONDS: '5',
+    });
+  }
 }
 const name = 'tomato_check_' + randomUUID().replaceAll('-', '');
 const admin = new Client({ connectionString: server.href });
@@ -183,6 +200,11 @@ async function verify() {
     if (simulate) {
       const { simulateOrders } = await import('../../scripts/simulator/run.js');
       await simulateOrders(server.href, a, process.argv[3] ?? 'smoke');
+      return;
+    }
+    if (process.argv.includes('--surge')) {
+      const { checkSurge } = await import('../surge/verify.js');
+      await checkSurge(server.href, a);
       return;
     }
     if (process.argv.includes('--batching')) {

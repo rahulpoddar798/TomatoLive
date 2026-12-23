@@ -75,6 +75,14 @@ Use PostgreSQL READ COMMITTED and Drizzle's transaction callback. Pass the callb
 
 The worker deletes the claimed job in the processing transaction. Failure rolls back the deletion. A successful reservation creates an expiry job using the exact database deadline. Unavailable work gets a new due time and incremented attempt count. Each expiry targets its original offer ID, so a stale job cannot close a replacement. Rider actions lock the order, offer and slot before answering. A failed eligibility check or late response commits release and requeue before reporting a conflict.
 
+## Surge-aware dispatch
+
+Migration 0004 adds `dispatch_offers.radius_meters` and `surge`. New reservations write a positive radius and a flag indicating that the selected candidate was beyond the base radius. Existing offers have a null radius and use the configured base radius at acceptance. The check constraint requires a saved radius for every expanded offer. Disabling expansion leaves outstanding offers intact.
+
+After a failed normal reservation, the enabled worker reads both zone counts in one statement. The zone is a circle around the current pickup. The `ready_by_pickup` partial index covers paid READY orders. An anti-join excludes pending and accepted offers. The other count reuses the indexed rider search and counts each unoccupied slot. Supply measures local capacity across the zone, while individual rejection and cooldown rules apply during selection. Concurrent workers may observe different counts. Each reservation still requires the order lock, a locked eligible slot, a fresh location and the existing unique indexes.
+
+The API reads aggregate expanded-offer outcomes from committed rows in the same snapshot as queue metrics. The partial `recent_surge_offers` index supports the 15-minute creation window. A rolled-back offer contributes nothing. This window measures expanded offers, including retries to different riders, so it cannot be used as a count of distinct orders or waiting zones.
+
 ## Two-order transactions
 
 Migration 0003 adds `delivery_batches`. The rider primary key permits one active pair per rider. Two foreign keys reference distinct orders in delivery order. Accepted offers retain their slots. The service verifies matching rider, restaurant, payment and status using those assignments. No new queue job or additional slot is needed.
