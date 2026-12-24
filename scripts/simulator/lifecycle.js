@@ -60,12 +60,14 @@ export async function prepare(
   order.ready = performance.now();
 }
 
-export async function accept(api, rider, order, offer) {
+export async function accept(api, rider, order, offer, allowBatching = false) {
   assert.ok(order && !order.rider, 'Duplicate or unknown assignment');
   const answer = await api(
     'riders/' + rider.id + '/offers/' + offer.offer_id + '/accept',
     rider,
     null,
+    200,
+    allowBatching ? { 'X-Allow-Batching': 'true' } : {},
   );
   assert.deepEqual(answer, { ...offer, status: 'ACCEPTED' });
   assert.ok(!order.rider, 'Concurrent assignment');

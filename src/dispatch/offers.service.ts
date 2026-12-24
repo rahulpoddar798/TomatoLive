@@ -22,7 +22,10 @@ export class OffersService {
     riderId: string,
     offerId: string,
     action: 'ACCEPTED' | 'REJECTED',
+    allowBatching = false,
   ) {
+    const tryPair =
+      action === 'ACCEPTED' && allowBatching && this.batching.enabled;
     const result = await this.database.db.transaction(async (tx) => {
       // Discover the immutable parent first. Lock order, offer and reserved slot before checking time.
       const [order] = (
@@ -53,8 +56,7 @@ export class OffersService {
       await tx.execute(
         sql`SELECT slot_no FROM rider_slots WHERE rider_id=${riderId} AND slot_no=${offer.slot_no} FOR UPDATE`,
       );
-      if (action === 'ACCEPTED' && this.batching.enabled)
-        await lockRider(tx, riderId);
+      if (tryPair) await lockRider(tx, riderId);
       const valid =
         action !== 'ACCEPTED' ||
         (await eligible(
@@ -86,7 +88,7 @@ export class OffersService {
         'OFFER_' + updated.status,
         updated.status === action ? riderId : undefined,
       );
-      if (updated.status === 'ACCEPTED' && this.batching.enabled)
+      if (updated.status === 'ACCEPTED' && tryPair)
         await pairAccepted(tx, riderId, order.id, this.batching);
       if (updated.status === 'ACCEPTED')
         await tx.execute(notifyOrder(order.id));

@@ -101,7 +101,7 @@ async function drive(base, api, actors, orders, profile, count) {
             409,
           );
         }
-        await accept(api, rider, order, offer);
+        await accept(api, rider, order, offer, paired);
         active.push(order);
         accepted++;
       }
@@ -181,7 +181,7 @@ function client(base, metrics) {
   };
 }
 
-export async function simulateOrders(databaseUrl, db, profile) {
+export async function simulateOrders(databaseUrl, db, profile, both = false) {
   const [{ name }] = (await db.query('SELECT current_database() AS name')).rows;
   assert.match(name, /^tomato_check_[a-f0-9]{32}$/);
   assert.equal(new globalThis.URL(databaseUrl).pathname, '/' + name);
@@ -254,6 +254,13 @@ export async function simulateOrders(databaseUrl, db, profile) {
       assert.equal(metrics.accept.length, orders.size);
       const report = {
         profile,
+        ...(both
+          ? {
+              batching_enabled: true,
+              surge_enabled: true,
+              rider_opt_in: profile === 'batching',
+            }
+          : {}),
         ...clock,
         riders: batch.riders,
         delivered: orders.size,

@@ -501,10 +501,22 @@ export async function checkDispatch(databaseUrl, db, recoveryProbe) {
         : spec.paths[base].get;
       assert.deepEqual(op.security, [{ bearer: [] }]);
       assert.equal(op.requestBody, undefined);
+      const paths = op.parameters.filter((p) => p.in === 'path');
+      assert.ok(paths.every((p) => p.required));
       assert.deepEqual(
-        op.parameters.map((p) => p.name).sort(),
+        paths.map((p) => p.name).sort(),
         action ? ['id', 'offerId'] : ['id'],
       );
+      const extra = op.parameters.filter((p) => p.in !== 'path');
+      if (action === 'accept') {
+        assert.equal(extra.length, 1);
+        const [header] = extra;
+        assert.equal(header.in, 'header');
+        assert.equal(header.name, 'X-Allow-Batching');
+        assert.equal(header.required, false);
+        assert.deepEqual(header.schema.enum, ['true', 'false']);
+        assert.equal(header.schema.default, 'false');
+      } else assert.deepEqual(extra, []);
       for (const code of action
         ? [200, 400, 401, 403, 404, 409]
         : [200, 400, 401, 403])

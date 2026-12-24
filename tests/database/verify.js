@@ -26,6 +26,10 @@ const server = new URL(process.env.DATABASE_URL);
 // Existing profiles exercise the baseline even when a developer enables surge locally.
 process.env.ENABLE_SURGE = 'false';
 const simulate = process.argv[2] === '--simulate';
+const both =
+  simulate &&
+  process.argv[4] === '--both' &&
+  ['load', 'batching'].includes(process.argv[3]);
 if (simulate) {
   assert.ok(
     ['127.0.0.1', 'localhost', '[::1]'].includes(server.hostname) &&
@@ -33,7 +37,7 @@ if (simulate) {
     'Simulator requires a local database URL without query options',
   );
   assert.ok(
-    process.argv.length <= 4 &&
+    (process.argv.length <= 4 || (both && process.argv.length === 5)) &&
       [
         'smoke',
         'timeout',
@@ -49,10 +53,10 @@ if (simulate) {
   process.env.JWT_SECRET = (randomUUID() + randomUUID()).replaceAll('-', '');
   process.env.PAYMENT_WEBHOOK_SECRET = randomUUID();
   process.env.ENABLE_EVAL = 'true';
-  process.env.ENABLE_BATCHING = String(process.argv[3] === 'batching');
-  if (['shortage', 'surge'].includes(process.argv[3])) {
+  process.env.ENABLE_BATCHING = String(both || process.argv[3] === 'batching');
+  if (both || ['shortage', 'surge'].includes(process.argv[3])) {
     Object.assign(process.env, {
-      ENABLE_SURGE: String(process.argv[3] === 'surge'),
+      ENABLE_SURGE: String(both || process.argv[3] === 'surge'),
       DISPATCH_RADIUS_METERS: '5000',
       SURGE_RADIUS_METERS: '8000',
       SURGE_MIN_WAITING: '3',
@@ -199,7 +203,14 @@ async function verify() {
     migrate();
     if (simulate) {
       const { simulateOrders } = await import('../../scripts/simulator/run.js');
-      await simulateOrders(server.href, a, process.argv[3] ?? 'smoke');
+      const profile = process.argv[3] ?? 'smoke';
+      if (both && profile === 'load') {
+        // Fail on any unintended pair, including pairs removed before the final audit.
+        await a.query(
+          'ALTER TABLE delivery_batches ADD CONSTRAINT no_implicit_batch CHECK (false)',
+        );
+      }
+      await simulateOrders(server.href, a, profile, both);
       return;
     }
     if (process.argv.includes('--surge')) {

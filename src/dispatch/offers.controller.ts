@@ -1,7 +1,9 @@
 import {
+  BadRequestException,
   Controller,
   ForbiddenException,
   Get,
+  Headers,
   Param,
   ParseUUIDPipe,
   Post,
@@ -15,6 +17,7 @@ import {
   ApiBearerAuth,
   ApiConflictResponse,
   ApiForbiddenResponse,
+  ApiHeader,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
@@ -67,6 +70,14 @@ export class OffersController {
   @ApiOperation({
     summary: 'Accept within 30 seconds while online and in range',
   })
+  @ApiHeader({
+    name: 'X-Allow-Batching',
+    required: false,
+    schema: { type: 'string', enum: ['true', 'false'], default: 'false' },
+    description:
+      'When enabled, true requests pairing with a compatible order already held by this rider. Check the rider route before delivery.',
+  })
+  @ApiBadRequestResponse({ description: 'Invalid UUID or batching header' })
   @ApiParam({ name: 'offerId', format: 'uuid' })
   @ApiOkResponse({ type: OfferAnswer })
   @ApiNotFoundResponse({ description: 'Unknown offer' })
@@ -79,8 +90,12 @@ export class OffersController {
     @CurrentActor() actor: Actor,
     @Param('id', ParseUUIDPipe) id: string,
     @Param('offerId', ParseUUIDPipe) offerId: string,
+    @Headers('x-allow-batching') batching: string | undefined,
   ) {
-    return this.service.answer(own(actor, id), offerId, 'ACCEPTED');
+    const rider = own(actor, id);
+    if (batching !== undefined && batching !== 'true' && batching !== 'false')
+      throw new BadRequestException();
+    return this.service.answer(rider, offerId, 'ACCEPTED', batching === 'true');
   }
   @ApiOperation({ summary: 'List your unexpired pending offers' })
   @ApiOkResponse({ type: OfferList })

@@ -32,13 +32,14 @@ export async function checkSurge(databaseUrl, db) {
     const off = new Dispatcher(database);
     process.env.ENABLE_SURGE = 'true';
     const on = new Dispatcher(database);
-    const call = async (url, actor, payload, expected = 200) => {
+    const call = async (url, actor, payload, expected = 200, headers = {}) => {
       const res = await app.inject({
         url: '/api/' + url,
         method: payload === undefined ? 'GET' : 'POST',
         headers: {
           ...(actor && { authorization: 'Bearer ' + actor.token }),
           'idempotency-key': randomUUID(),
+          ...headers,
         },
         ...(payload && { payload }),
       });
@@ -122,12 +123,19 @@ export async function checkSurge(databaseUrl, db) {
       await schedule(id);
       assert.equal(await dispatcher.processOne(), true);
     };
-    const answer = (rider, offer, action = 'accept', code = 200) =>
+    const answer = (
+      rider,
+      offer,
+      action = 'accept',
+      code = 200,
+      headers = {},
+    ) =>
       call(
         'riders/' + rider.id + '/offers/' + offer.id + '/' + action,
         rider,
         null,
         code,
+        headers,
       );
     const retry = async (id) => {
       const [job] = await rows(
@@ -325,7 +333,11 @@ export async function checkSurge(databaseUrl, db) {
     assert.equal(winners.length, 2);
     assert.equal(new Set(winners.map((o) => o.order_id)).size, 2);
     assert.ok(winners.every((o) => o.surge && o.rider_id === a.id));
-    await Promise.all(winners.map((o) => answer(a, o)));
+    await Promise.all(
+      winners.map((o) =>
+        answer(a, o, 'accept', 200, { 'X-Allow-Batching': 'true' }),
+      ),
+    );
     await stats(2, 2, 0, 0);
     assert.deepEqual(await counts(), { waiting: 4, free: 0 });
     assert.equal((await rows('SELECT * FROM delivery_batches')).length, 1);

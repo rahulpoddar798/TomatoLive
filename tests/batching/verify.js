@@ -27,13 +27,21 @@ export async function checkBatching(databaseUrl, db) {
   try {
     await app.init();
     const dispatcher = new Dispatcher(app.get(Database));
-    const request = async (url, actor, body, code = 200, server = app) => {
+    const request = async (
+      url,
+      actor,
+      body,
+      code = 200,
+      server = app,
+      headers = {},
+    ) => {
       const res = await server.inject({
         url: '/api/' + url,
         method: body === undefined ? 'GET' : 'POST',
         headers: {
           ...(actor && { authorization: 'Bearer ' + actor.token }),
           'idempotency-key': randomUUID(),
+          ...headers,
         },
         ...(body && { payload: body }),
       });
@@ -89,13 +97,18 @@ export async function checkBatching(databaseUrl, db) {
           const offer = list.offers.find((o) => o.order_id === id);
           if (!offer) continue;
           assert.deepEqual(Object.keys(offer).sort(), ['offer_id', 'order_id']);
-          const accept = async (code = 200, server = app) => {
+          const accept = async (
+            code = 200,
+            server = app,
+            headers = { 'x-allow-batching': 'true' },
+          ) => {
             const result = await request(
               base + '/' + offer.offer_id + '/accept',
               rider,
               null,
               code,
               server,
+              headers,
             );
             if (code === 200)
               assert.deepEqual(result, { ...offer, status: 'ACCEPTED' });
@@ -113,6 +126,39 @@ export async function checkBatching(databaseUrl, db) {
         ).rows[0];
       return { make, rider, kitchen, other, owner, second, change, pair, ping };
     }
+
+    const optIn = await setup();
+    for (const headers of [{}, { 'x-allow-batching': 'false' }]) {
+      const one = await optIn.make(0.001);
+      const two = await optIn.make(0.002, optIn.second);
+      await one.accept(200, app, {});
+      await two.accept(200, app, headers);
+      assert.equal(await optIn.pair(), undefined);
+      // A standard client may deliver the farther order before the other pickup.
+      for (const order of [two, one]) {
+        await optIn.change(order.id, 'PICKED_UP');
+        await optIn.change(order.id, 'DELIVERED');
+      }
+    }
+    console.log(
+      'PASS: absent and false opt-in allow independent out-of-order deliveries',
+    );
+
+    const held = await optIn.make(0.001);
+    const next = await optIn.make(0.002, optIn.second);
+    await held.accept(200, app, {});
+    for (const value of ['yes', '', 'true, true', 'false, true']) {
+      await next.accept(400, app, { 'x-allow-batching': value });
+      assert.equal(await optIn.pair(), undefined);
+    }
+    await next.accept(200, app, { 'X-Allow-Batching': 'true' });
+    assert.deepEqual(await optIn.pair(), {
+      first_order: held.id,
+      second_order: next.id,
+    });
+    console.log(
+      'PASS: malformed opt-in preserves pending offer, second acceptance may opt in',
+    );
 
     const concurrent = await setup(3);
     const three = [0.001, 0.002, 0.003];

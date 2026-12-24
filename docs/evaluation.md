@@ -42,6 +42,25 @@ Railway has [evaluation actors](../README.md#evaluation-actors) enabled. For a l
 5. Open the [customer SSE stream](../README.md#live-tracking). Have the rider post `PICKED_UP`, then move toward the delivery point. Watch the coordinates and ETA change. Ask [support](../README.md#ai-support) both “Where is my order?” and “Why is it late?” Compare the responses with the current order. Check `source` for Gemini or fallback.
 6. Post `DELIVERED` as the rider. Verify the customer's final GET, cleared tracking location and closed stream.
 
+## Verify the bonus features
+
+Use an isolated local setup for these checks. The [hosted benchmark](#hosted-observations) used rate limits with batching and surge off. The new checks below run locally.
+
+1. **Batching.** With `ENABLE_BATCHING=true` on the API, create one rider with capacity two, one restaurant and two customers nearby. Follow the payment and READY steps for two orders with the same delivery point. Accept the first offer normally and the second with `X-Allow-Batching: true` before either pickup. As the rider, read `GET /api/riders/:id/route`. Pick up both orders and follow `batch.delivery_order_ids`. An out-of-sequence delivery returns 409. Without opt-in, both offers can still be accepted and delivered independently.
+2. **Surge.** Compare `npm run simulate -- shortage` with `npm run simulate -- surge`. Inspect `expanded_offers` and the first-offer percentile. The worker checks local supply first. With default settings, at least three waiting orders and fewer free slots than orders allow expansion from 5 to 8 km. The [surge integration suite](../tests/surge/verify.js) also verifies that expanded offers can form a pair with explicit opt-in.
+3. **Rate limits.** Run `npm run build` and `npm run test:operations` locally. Check for 429 and the `Retry-After` header, recovery after refill and admin-only metrics. Avoid exhausting a shared public IP limit.
+
+### Local combined checks
+
+On 24 December 2026, both runs used 100 moving riders, rate limits, opt-in batching and surge enabled. Times are client p95 milliseconds except the first offer, which uses database timestamps.
+
+| Command                               | Result                      | READY to first offer | Acceptance | Location |    SSE |
+| ------------------------------------- | --------------------------- | -------------------: | ---------: | -------: | -----: |
+| `npm run simulate -- batching --both` | 200 delivered on 100 routes |               305.49 |     242.30 |   199.94 | 467.18 |
+| `npm run simulate -- load --both`     | 300 delivered independently |               226.78 |      64.17 |    29.54 |  94.24 |
+
+The second run sent no batching header. A test-only constraint in its disposable database would fail any route insertion. At 120 seconds all 300 were READY, 298 had reached pickup and 291 were confirmed delivered. All 300 finished by 124.790 seconds. Both runs passed the reservation and deadline audits. Separate diagnostic saturation and shortage runs missed some latency targets, so timings vary with load.
+
 ## Walkthrough questions
 
 ### How do two workers avoid double assignment?
