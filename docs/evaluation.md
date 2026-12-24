@@ -1,8 +1,12 @@
 # Tomato Live evaluation guide
 
-Use the [local setup](../README.md#start-locally) for a reproducible review. The hosted environment is temporary. Use synthetic orders and locations throughout.
+The temporary Railway deployment in Singapore uses `https://tomato-live-api-production.up.railway.app` as its base URL. Use synthetic orders and locations throughout.
 
-## Run the demonstration
+1. Check [readiness](https://tomato-live-api-production.up.railway.app/health/ready) for HTTP 200. This checks PostgreSQL and PostGIS. [Liveness](https://tomato-live-api-production.up.railway.app/health/live) checks the API process alone.
+2. Open [Swagger UI](https://tomato-live-api-production.up.railway.app/docs) or the [OpenAPI JSON](https://tomato-live-api-production.up.railway.app/docs-json), then [follow one order](#follow-one-order-over-http).
+3. Review the [Singapore load test](#hosted-observations). For a reproducible run with a database audit, use the [local setup](../README.md#start-locally).
+
+## Run the demonstration locally
 
 From the repository root, with the local Compose database healthy and the generated `.env` in place, run the following commands one at a time. On Windows use `npm.cmd` if needed.
 
@@ -29,7 +33,7 @@ Each simulation starts a loopback API and a separate worker, creates an isolated
 
 ## Follow one order over HTTP
 
-For a manual run, enable [evaluation actors](../README.md#evaluation-actors) only on an isolated instance. Use `/docs` for request shapes. Send each actor's token in the Authorization bearer header and keep it out of URLs.
+Railway has [evaluation actors](../README.md#evaluation-actors) enabled. For a local walkthrough, enable them only on an isolated instance. Append the paths below to the base URL and send each actor's token in the Authorization bearer header. Keep tokens out of URLs.
 
 1. Create a customer, restaurant and rider with `POST /api/eval/actors`. Send rider location pings near the restaurant every five seconds.
 2. As the customer, [create an order](../README.md#orders) with a new `Idempotency-Key`. Repeat the same request. Both responses should be 201 with the same order ID and total.
@@ -69,8 +73,38 @@ The simulator compresses travel time and samples one customer stream per ten ord
 
 ## Hosted observations
 
-The temporary [Render configuration](render-free.md) runs the API and worker together. Both can sleep. Start with `GET /health/ready` and allow time for startup. The final read-only check returned 200 after 47.4 seconds, followed by successful liveness, Swagger and OpenAPI checks. All ten evaluator operations were present.
+### Railway Singapore load test
 
-Earlier hosted checks on the same commit verified signed payment, replay rejection, live SSE updates and terminal privacy. One initial test stopped because the public proxy omitted a buffering header. Direct stream parsing verified subsequent deliveries. In the later restart and capacity checks, all 19 new orders were delivered. Two competing acceptance requests produced one 200 and one 409. Both authorized support questions returned grounded Gemini answers.
+On 24 December 2026, Railway ran revision `db374d7` in Singapore with one API instance and one private PostgreSQL database with PostGIS. The API service ran dispatch in a separate worker process. Rate limits were active. Batching and surge were disabled.
 
-Rate limiting returned 429 and recovered after `Retry-After`. Clients behind a proxy can share an IP bucket. Batching and surge are disabled in the hosted baseline. The full 300-order run was local. Free Postgres expires, and the worker pauses during idle sleep. Confirm availability before an evaluation.
+The HTTPS client submitted 300 orders over 120 seconds for 300 customers and 10 restaurants. It simulated 100 moving riders with two slots each, five-second location updates and one-second offer polling when capacity was available. Travel time was compressed. The client allowed up to 60 additional seconds for deliveries.
+
+| Elapsed time    | Created | Reached READY | Assigned | Picked up | Customer-confirmed deliveries |
+| --------------- | ------: | ------------: | -------: | --------: | ----------------------------: |
+| 120 seconds     |     300 |           299 |      297 |       297 |                           285 |
+| 125.404 seconds |     300 |           300 |      300 |       300 |                           300 |
+
+Customers confirmed the final 15 deliveries in the next 5.404 seconds. All **17,500 HTTP requests** succeeded, including 300 signed payment webhooks, 300 offer acceptances and 2,609 location updates. The client observed one acceptance per order and no rider holding more than two orders. All 30 sampled SSE streams showed movement and an updated ETA, cleared the location on delivery and closed.
+
+### Client latency by Railway region
+
+The same HTTPS client ran the paced workload once in each region. Times are p95 in milliseconds. The last column shows the reduction relative to Virginia.
+
+| Measurement                                    | Singapore samples | Virginia | Singapore | Reduction |
+| ---------------------------------------------- | ----------------: | -------: | --------: | --------: |
+| READY response to first poll showing the offer |               300 | 1,659.08 |  1,173.73 |     29.3% |
+| Offer acceptance                               |               300 |   381.73 |    156.44 |     59.0% |
+| Location update                                |             2,609 |   395.04 |    132.91 |     66.4% |
+| Location update to matching SSE snapshot       |                30 |   507.47 |    137.36 |     72.9% |
+
+Singapore met the advisory p95 goals for acceptance (under 300 ms), location updates (under 200 ms) and SSE propagation (under 1,000 ms).
+
+The client first saw offers within 1,173.73 ms at p95, including network and polling time. Virginia had 299 matched samples because one offer was visible before the READY response arrived. The [local simulator](../README.md#dispatch-simulator) uses database timestamps to check the 2,000 ms offer creation target and audit historical reservation overlaps. The hosted test had no direct database access.
+
+### Earlier Render checks
+
+The earlier [Render configuration](render-free.md) ran the API and worker together. Both could sleep. A read-only readiness check returned 200 after 47.4 seconds, followed by successful liveness, Swagger and OpenAPI checks. All ten evaluator operations were present.
+
+Render checks verified signed payment, replay rejection, live SSE updates and terminal privacy. One initial test stopped because the public proxy omitted a buffering header. Direct stream parsing verified subsequent deliveries. In the later restart and capacity checks, all 19 new orders were delivered. Two competing acceptance requests produced one 200 and one 409. Both authorized support questions returned grounded Gemini answers.
+
+Rate limiting returned 429 and recovered after `Retry-After`. Clients behind a proxy can share an IP bucket.

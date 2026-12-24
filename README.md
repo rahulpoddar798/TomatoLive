@@ -4,11 +4,14 @@ Tomato Live dispatches paid orders to nearby riders and streams delivery updates
 
 ## Evaluate the backend
 
-- [Walk through an order and review the measured results](docs/evaluation.md). The guide covers competing workers, late acceptance and location writes.
-- For a local demonstration, follow [Start locally](#start-locally), then run `npm ci` and `npm run simulate -- smoke`. The simulator starts its own API and worker against a temporary database. It requires no provider key.
-- For the temporary hosted deployment, request `GET /health/ready` before testing. Allow about a minute for a cold start. Open `/docs` for Swagger UI or `/docs-json` for OpenAPI. Use only synthetic data with [evaluation actors](#evaluation-actors).
+**Railway · Singapore** — Use `https://tomato-live-api-production.up.railway.app` as the base URL. Check [readiness](https://tomato-live-api-production.up.railway.app/health/ready) for HTTP 200, then open [Swagger UI](https://tomato-live-api-production.up.railway.app/docs) or download the [OpenAPI document](https://tomato-live-api-production.up.railway.app/docs-json). This temporary deployment accepts [evaluation actors](#evaluation-actors). Use synthetic data only.
 
-See [orders](#orders), [payments](#payments), [dispatch](#dispatch), [live tracking](#live-tracking) and [AI support](#ai-support) for the HTTP contracts. [Progress and verification](PROGRESS.md) records the implementation history.
+The [24 December 2026 hosted test](docs/evaluation.md#hosted-observations) simulated 100 moving riders and 300 orders. Customers confirmed 285 deliveries by 120 seconds and all 300 by 125.404 seconds. All 17,500 HTTP requests succeeded. The client measured p95 latency of **156.44 ms for offer acceptance** and **132.91 ms for location updates**.
+
+- [Follow one order over HTTP](docs/evaluation.md#follow-one-order-over-http) or review how the backend handles [competing workers, late acceptance and location writes](docs/evaluation.md#walkthrough-questions).
+- For a local demonstration, follow [Start locally](#start-locally), then run `npm ci` and `npm run simulate -- smoke`. The simulator starts its own API and worker against a temporary database. It requires no provider key.
+
+See [orders](#orders), [payments](#payments), [dispatch](#dispatch), [live tracking](#live-tracking) and [AI support](#ai-support) for the HTTP contracts. The [evaluation guide](docs/evaluation.md) covers race conditions, local regression results and hosted measurements.
 
 ## Start locally
 
@@ -405,11 +408,11 @@ For a shortage comparison, run `shortage` and `surge` separately. Both use 10 re
 
 ### Local observations
 
-In two local shortage comparisons, p95 READY-to-offer time was 15.41–15.58 s with expansion disabled and 0.53–0.60 s with it enabled. Each completed profile delivered all 200 orders. One additional surge attempt failed with HTTP 500 during offer polling. Two diagnostic reruns passed without a conclusive cause. Acceptance, location and tracking latency varied across runs. See the [full Phase 14 record](PROGRESS.md#phase-14--surge-aware-assignment) before interpreting these timings.
+In two local shortage comparisons, p95 READY-to-offer time was 15.41–15.58 s with expansion disabled and 0.53–0.60 s with it enabled. Each completed profile delivered all 200 orders. One additional surge attempt failed with HTTP 500 during offer polling. Two diagnostic reruns passed without a conclusive cause. Acceptance, location and tracking latency varied across runs.
 
 On Windows with Docker PostGIS, the paced run submitted and readied 300 orders by 120 seconds. Customers had confirmed 288 deliveries. All 300 completed after another 5.136 seconds with 219 slot reuses and no assignment violations. The p95 values were 277.13 ms to first offer, 283.75 ms for acceptance, 218.18 ms for location and 123.30 ms for 30 tracking samples. Location exceeded its target.
 
-During saturation, one run returned HTTP 500 on delivery. Two instrumented reruns each verified 200 simultaneous reservations and 200 completed deliveries, with acceptance and location above their p95 targets. The final uninstrumented run delivered 200/200 in 18.557 seconds. Location p95 was 204.09 ms and the other three timings met their targets. The cause of the earlier error remains open. These measurements include a local client sharing a Node process with the API. See [the phase log](PROGRESS.md#phase-11--simulator-and-performance) for individual results.
+During saturation, one run returned HTTP 500 on delivery. Two instrumented reruns each verified 200 simultaneous reservations and 200 completed deliveries, with acceptance and location above their p95 targets. The next uninstrumented run delivered 200/200 in 18.557 seconds. Location p95 was 204.09 ms and the other three timings met their targets. The cause of the earlier error remains open. These measurements include a local client sharing a Node process with the API. See the [later local results](docs/evaluation.md#local-results) for a repeat of both workload profiles.
 
 ## Local deployment rehearsal
 
@@ -423,9 +426,9 @@ node tests/deployment/rehearsal.js tomato-rehearsal:local
 
 The test checks the production image, applies migrations twice, verifies health and docs, then queues a paid order with dispatch stopped. It restarts the database, API and worker, accepts the resulting offer and verifies tracking, movement, ETA and delivery. The test removes its own containers, network and volume on exit. Local images remain available for reuse. This check runs separately from `npm run check`. See [hosted observations](docs/evaluation.md#hosted-observations) for public HTTPS, streaming and restart results.
 
-### Render Free evaluation
+### Earlier Render Free deployment
 
-The [Render runbook](docs/render-free.md) covers the temporary evaluation environment, budget checks, release approvals and rollback. [render.yaml](render.yaml) enables the public actor factory. Use synthetic data only. The API and worker share one web container and both pause during idle spin-down.
+The [Render runbook](docs/render-free.md) and [render.yaml](render.yaml) describe the earlier Render environment. In that configuration, the API and worker share one web container and both pause during idle spin-down. For the current hosted API, use [Railway](#evaluate-the-backend).
 
 After building the image above, run the combined startup and recovery exercise locally.
 
@@ -462,4 +465,6 @@ npm run check
 
 Jest runs with Node's experimental VM modules option for ES modules. The test server runs in a separate Node process to match production module loading. The Jest-only overrides in the package manifest avoid affected transitive versions of glob and minimatch. Drizzle Kit also has a scoped esbuild override for its legacy loader. Re-evaluate overrides when upgrading the tools.
 
-The [GitHub workflow](.github/workflows/checks.yml) runs on pushes and pull requests. It creates a temporary database password per runner and starts PostGIS using Compose.
+Before committing, stage only the intended files and run `node scripts/check-secrets.js` from the repository root. It checks the full Git index for private paths, common token formats and embedded credentials. It reports filenames only. Review the staged diff as well. The scanner cannot identify every secret or inspect earlier commits.
+
+The [GitHub workflow](.github/workflows/checks.yml) runs this check and its tests on pushes and pull requests before installing dependencies. It creates a temporary database password per runner and starts PostGIS using Compose.

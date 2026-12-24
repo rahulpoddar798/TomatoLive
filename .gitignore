@@ -7,3 +7,20 @@ coverage/
 *.log
 *.tsbuildinfo
 .DS_Store
+
+# Local project notes and tooling
+/PROGRESS.md
+/AGENTS.md
+/.agents/
+/.tomato-handoff/
+
+# Local credentials and database exports
+*.key
+*.pem
+*.p12
+*.pfx
+*.dump
+*.sql.gz
+*.pgpass
+.pgpass
+.netrc
