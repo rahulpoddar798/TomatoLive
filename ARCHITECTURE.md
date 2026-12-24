@@ -14,7 +14,7 @@ flowchart LR
     Gemini -->|Tool choice| API
 ```
 
-[Local Compose](README.md#start-locally) runs the API and worker separately. The hosted [supervisor](src/render.ts) runs migrations and coordinates both processes in one application service. A separate database service owns persistent state. Only the API needs a public HTTP endpoint. See [evaluation and measurements](docs/evaluation.md).
+[Local Compose](README.md#start-locally) runs the API and worker separately. The hosted [supervisor](src/render.ts) runs migrations and coordinates both processes in one application service. A separate database service owns persistent state. Only the API needs a public HTTP endpoint. See [dispatch benchmarks](docs/benchmarks.md).
 
 ## One order from creation to delivery
 
@@ -44,7 +44,7 @@ A failed transaction rolls back the job claim. The worker retries transient conf
 
 ## Design trade-offs
 
-- **Shared database.** Atomic queue writes avoid a separate broker and a second commit. Polling, location writes and orders share the database budget. Monitor due jobs and latency with [admin metrics](README.md#operational-metrics). In-memory rate limits reset on restart and apply per API process.
+- **Shared database.** Atomic queue writes avoid a separate broker and a second commit. Polling, location writes and orders share the database budget. Monitor due jobs and latency with [admin metrics](docs/api.md#operational-metrics). In-memory rate limits reset on restart and apply per API process.
 - **Latest location.** Five-second pings overwrite one row per rider. [PostGIS](src/location/availability.ts) filters by indexed geography and excludes heartbeats aged 60 seconds or more. This bounds storage but loses the historical route. Surge can widen a failed local search from 5 to 8 km during a shortage. The extra distance may increase pickup time.
 - **Live snapshots.** PostgreSQL notifications prompt the API to reread state for the owning customer's [SSE stream](src/tracking/tracking.controller.ts). Reconnection and periodic refresh recover the latest state. Intermediate updates can be combined. A silent rider keeps the assignment but loses live GPS and rider ETA.
 - **ETA and batching.** [Estimates](src/tracking/eta.ts) use straight-line distances, configured speed and handling times. Traffic can make them optimistic. [Opt-in batching](src/dispatch/batching.ts) checks both delivery sequences against a detour limit. It adds pickup and delivery constraints only to a formed pair.

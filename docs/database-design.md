@@ -29,13 +29,13 @@ erDiagram
 
 ## Reading the model
 
-- Customers and admins use `users.id` directly. Restaurant and rider profiles share their user's UUID. Composite foreign keys check the profile or customer role. Credentials may be absent for evaluation actors.
-- The order, payment and offer statuses are independent. The API and database use integer minor units. Orders require a positive total. A payment must match the order total. Provider IDs deduplicate events and a partial index permits only one successful payment per order. An order beyond PLACED must be paid unless cancelled. Refund handling is outside this phase.
+- Customers and admins use `users.id` directly. Restaurant and rider profiles share their user's UUID. Composite foreign keys check the profile or customer role. Credentials may be absent for test accounts.
+- The order, payment and offer statuses are independent. The API and database use integer minor units. Orders require a positive total. A payment must match the order total. Provider IDs deduplicate events and a partial index permits only one successful payment per order. An order beyond PLACED must be paid unless cancelled. The mock provider does not handle refunds.
 - Order items snapshot names, quantities and unit prices. Compute the total in the order service. The order timeline uses timestamp and identity for ordering. Its trigger rejects updates and deletes. A null actor denotes a system event. Delay evidence is JSON, and the original promised time is separate from a moving ETA.
 - The pair of customer ID and key uniquely identifies a creation attempt. An owner foreign key prevents a replay record from referencing someone else's order.
 - Count a rider's slots to get capacity. The worker may use only provisioned slots. Keep slots with historical references. Capacity reduction would require a future retirement policy. Pending and accepted offers share the same two partial unique indexes, one for order and one for slot. An accepted offer represents the assignment. Terminal rows preserve history without occupying capacity.
 - Expiry jobs reference an offer belonging to the same order. Dispatch jobs carry no offer ID. Delete a job when handled, or advance its due time and attempts in the same transaction.
-- The database enforces row shape and uniqueness. Service authorization, legal transitions, computing current eligibility and checking deadlines after locks remain work for the corresponding feature phases.
+- The database enforces row shape and uniqueness. The application checks authorization, legal transitions, current eligibility and deadlines after acquiring the relevant locks.
 
 ## Spatial data
 
