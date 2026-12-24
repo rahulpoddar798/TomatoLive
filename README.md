@@ -1,6 +1,14 @@
 # Tomato Live
 
-Backend for food order dispatch and live delivery tracking. The NestJS/Fastify server includes health probes, request IDs, logging, OpenAPI, [PostGIS storage and migrations](docs/database-design.md), JWT authentication, evaluation actors, [rider location](#rider-location), [orders](#orders), [payments](#payments) and [dispatch](#dispatch). [Progress and verification](PROGRESS.md)
+Tomato Live dispatches paid orders to nearby riders and streams delivery updates to customers. A NestJS/Fastify API and a separate dispatch worker share [PostgreSQL and PostGIS](docs/database-design.md). The worker consumes durable jobs from the database.
+
+## Evaluate the backend
+
+- [Walk through an order and review the measured results](docs/evaluation.md). The guide covers competing workers, late acceptance and location writes.
+- For a local demonstration, follow [Start locally](#start-locally), then run `npm ci` and `npm run simulate -- smoke`. The simulator starts its own API and worker against a temporary database. It requires no provider key.
+- For the temporary hosted deployment, request `GET /health/ready` before testing. Allow about a minute for a cold start. Open `/docs` for Swagger UI or `/docs-json` for OpenAPI. Use only synthetic data with [evaluation actors](#evaluation-actors).
+
+See [orders](#orders), [payments](#payments), [dispatch](#dispatch), [live tracking](#live-tracking) and [AI support](#ai-support) for the HTTP contracts. [Progress and verification](PROGRESS.md) records the implementation history.
 
 ## Start locally
 
@@ -413,7 +421,7 @@ docker build -t tomato-rehearsal:local .
 node tests/deployment/rehearsal.js tomato-rehearsal:local
 ```
 
-The test checks the production image, applies migrations twice, verifies health and docs, then queues a paid order with dispatch stopped. It restarts the database, API and worker, accepts the resulting offer and verifies tracking, movement, ETA and delivery. The test removes its own containers, network and volume on exit. Local images remain available for reuse. This check runs separately from `npm run check`. Public HTTPS, proxy streaming and hosted restart behavior still need verification on the target host.
+The test checks the production image, applies migrations twice, verifies health and docs, then queues a paid order with dispatch stopped. It restarts the database, API and worker, accepts the resulting offer and verifies tracking, movement, ETA and delivery. The test removes its own containers, network and volume on exit. Local images remain available for reuse. This check runs separately from `npm run check`. See [hosted observations](docs/evaluation.md#hosted-observations) for public HTTPS, streaming and restart results.
 
 ### Render Free evaluation
 
