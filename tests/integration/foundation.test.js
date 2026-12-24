@@ -60,6 +60,22 @@ afterAll(async () => {
   await server?.close();
 });
 
+it('serves a public API index without changing the OpenAPI contract or access controls', async () => {
+  const page = await http
+    .get('/')
+    .expect(200)
+    .expect('Content-Type', /^text\/html/)
+    .expect('Content-Security-Policy', /default-src 'none'/);
+  expect(page.text).toContain('<h1>Tomato Live</h1>');
+  expect(page.text).not.toMatch(/<script|https?:\/\//i);
+  const paths = [...page.text.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+  expect(paths.sort()).toEqual(['/docs', '/docs-json', '/health/ready']);
+  for (const path of paths) await http.get(path).expect(200);
+  const { body } = await http.get('/docs-json').expect(200);
+  expect(body.paths['/']).toBeUndefined();
+  await http.get('/api/auth/me').expect(401);
+});
+
 it('checks PostGIS readiness over HTTP', async () => {
   await http.get('/health/ready').expect(200, { status: 'ready' });
 });

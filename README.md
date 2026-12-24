@@ -15,6 +15,43 @@ Rate limits, surge dispatch and [opt-in batching](docs/evaluation.md#verify-the-
 
 See [orders](#orders), [payments](#payments), [dispatch](#dispatch), [live tracking](#live-tracking) and [AI support](#ai-support) for the HTTP contracts. The [evaluation guide](docs/evaluation.md) covers race conditions, local regression results and hosted measurements.
 
+## Test logins
+
+Use fresh evaluation tokens on Railway. No shared password or signup is required.
+
+1. Open [Swagger UI](https://tomato-live-api-production.up.railway.app/docs), expand `POST /api/eval/actors` and choose **Try it out**. Paste the [sample JSON](#evaluation-actors) and execute once. Expect HTTP 200. Keep the IDs and tokens private.
+2. In **Authorize**, paste only `customers[0].token` from the response. Swagger adds the Bearer prefix. Run `GET /api/auth/me` and check that the ID matches `customers[0].id` and the role is `CUSTOMER`.
+3. In **Authorize**, log out and repeat with `restaurants[0].token` for `RESTAURANT` or `riders[0].token` for `RIDER`. Only the rider can use that rider's location endpoint. [Follow one order](docs/evaluation.md#follow-one-order-over-http) with the same three actors.
+
+Tokens expire after one hour. Creating another set generates different identities, so start a new order if the original tokens expire. The public hook never issues admin tokens. To test admin access, [provision a local account](#accounts-and-authentication) and use `POST /api/auth/login` on that local instance.
+
+## Feature status
+
+| Requirement                           | Status                             | How to check                                                                                |
+| ------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------- |
+| M1 · Authentication and roles         | Live                               | [JWT login and identity](#accounts-and-authentication), role and ownership checks           |
+| M2 · Order lifecycle                  | Live                               | [Create, retry and transition an order](#orders)                                            |
+| M3 · Rider locations                  | Live                               | [Send a heartbeat](#rider-location). Riders become unavailable after 60 seconds of silence. |
+| M4 · Async dispatch                   | Live                               | [List and answer a 30-second offer](#dispatch)                                              |
+| M5 · Tracking and ETA                 | Live                               | [Stream the customer's order](#live-tracking) through delivery                              |
+| M6 · Payments                         | Live                               | [Sign the mock webhook](#payments) and check payment gating                                 |
+| M7 · Support and delay classification | Live, provider availability varies | [Ask about an order](#ai-support) and check `source` for Gemini or fallback                 |
+| G1 · Concurrency tests                | Local and CI                       | [Race tests](tests/dispatch/verify.js) and recovery checks via `npm run check`              |
+| G2 · Moving rider simulator           | Local                              | [Run saturation](#dispatch-simulator) with 100 riders and 200 orders                        |
+| Bonus · Batching                      | Live, rider opt-in                 | [Pair two compatible orders](#two-order-routes)                                             |
+| Bonus · Surge                         | Live, shortage triggered           | [Check radius expansion](#surge-aware-assignment)                                           |
+| Bonus · Rate limits                   | Live, per process                  | [Inspect HTTP 429 and Retry-After](#rate-limits)                                            |
+
+## AI usage log
+
+See the [architecture and data model](ARCHITECTURE.md) for the design behind these decisions.
+
+| Stage                       | AI involvement                                                                                                                                                | How the work was checked                                                                                                                                                                    |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Planning and implementation | OpenAI Codex helped interpret the brief, propose the architecture and write substantial portions of the application, SQL migrations, tests and documentation. | The project owner chose or approved implementation policies, including payment gating, rider eligibility and opt-in batching.                                                               |
+| Debugging and deployment    | Codex investigated failures, ran regression and load tests, assisted with deployment and compared hosting regions under owner approval.                       | CI, local database checks and [hosted observations](docs/evaluation.md#hosted-observations) cover different risks. The cause of earlier intermittent HTTP 500 responses remains unresolved. |
+| Runtime support             | Gemini selects either `get_order_tracking` or `get_delay_analysis`. The backend retrieves authorized data and writes the response.                            | [Support tests](tests/support/) cover tool selection and fallback. See [AI support](#ai-support) for privacy and failure behavior.                                                          |
+
 ## Start locally
 
 Use Node.js 22.20.0, npm 11.14.1 and Docker with Linux containers and Compose v2 or later. Run commands from the repository root. On Windows, start Docker Desktop first. If PowerShell blocks the npm script shim, use `npm.cmd` in place of `npm`.

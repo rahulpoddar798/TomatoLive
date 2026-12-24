@@ -8,8 +8,10 @@ import { DispatchModule } from './dispatch/dispatch.module.js';
 import { TrackingModule } from './tracking/tracking.module.js';
 import { SupportModule } from './support/support.module.js';
 import { OperationsModule } from './operations/operations.module.js';
+import { HomeController } from './http/home.controller.js';
 
 @Module({
+  controllers: [HomeController],
   imports: [
     HealthModule,
     AuthModule,
