@@ -6,7 +6,9 @@ Tomato Live dispatches paid orders to nearby riders and streams delivery updates
 
 **Railway · Singapore** — Use `https://tomato-live-api-production.up.railway.app` as the base URL. Check [readiness](https://tomato-live-api-production.up.railway.app/health/ready) for HTTP 200, then open [Swagger UI](https://tomato-live-api-production.up.railway.app/docs) or download the [OpenAPI document](https://tomato-live-api-production.up.railway.app/docs-json). This temporary deployment accepts [evaluation actors](#evaluation-actors). Use synthetic data only.
 
-The [24 December 2026 hosted test](docs/evaluation.md#hosted-observations) simulated 100 moving riders and 300 orders. Customers confirmed 285 deliveries by 120 seconds and all 300 by 125.404 seconds. All 17,500 HTTP requests succeeded. The client measured p95 latency of **156.44 ms for offer acceptance** and **132.91 ms for location updates**.
+The [24 December 2026 hosted test](docs/evaluation.md#hosted-observations) simulated 100 moving riders and 300 orders. Customers confirmed 285 deliveries by 120 seconds and all 300 by 125.555 seconds. All 17,501 HTTP requests succeeded. The client measured p95 latency of **174.81 ms for offer acceptance** and **130.99 ms for location updates**.
+
+Rate limits, surge dispatch and [opt-in batching](docs/evaluation.md#verify-the-bonus-features) are live. Ordinary clients can keep accepting and delivering orders independently. To request a shared route, send `X-Allow-Batching: true` when accepting the second compatible order.
 
 - [Follow one order over HTTP](docs/evaluation.md#follow-one-order-over-http) or review how the backend handles [competing workers, late acceptance and location writes](docs/evaluation.md#walkthrough-questions).
 - For a local demonstration, follow [Start locally](#start-locally), then run `npm ci` and `npm run simulate -- smoke`. The simulator starts its own API and worker against a temporary database. It requires no provider key.

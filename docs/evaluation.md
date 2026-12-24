@@ -44,7 +44,7 @@ Railway has [evaluation actors](../README.md#evaluation-actors) enabled. For a l
 
 ## Verify the bonus features
 
-Use an isolated local setup for these checks. The [hosted benchmark](#hosted-observations) used rate limits with batching and surge off. The new checks below run locally.
+The Railway API runs with rate limits, surge dispatch and opt-in batching enabled. For the manual pairing example, use synthetic actors in a quiet area so the same rider receives both offers. Run the automated profiles against an isolated local database.
 
 1. **Batching.** With `ENABLE_BATCHING=true` on the API, create one rider with capacity two, one restaurant and two customers nearby. Follow the payment and READY steps for two orders with the same delivery point. Accept the first offer normally and the second with `X-Allow-Batching: true` before either pickup. As the rider, read `GET /api/riders/:id/route`. Pick up both orders and follow `batch.delivery_order_ids`. An out-of-sequence delivery returns 409. Without opt-in, both offers can still be accepted and delivered independently.
 2. **Surge.** Compare `npm run simulate -- shortage` with `npm run simulate -- surge`. Inspect `expanded_offers` and the first-offer percentile. The worker checks local supply first. With default settings, at least three waiting orders and fewer free slots than orders allow expansion from 5 to 8 km. The [surge integration suite](../tests/surge/verify.js) also verifies that expanded offers can form a pair with explicit opt-in.
@@ -92,7 +92,24 @@ The simulator compresses travel time and samples one customer stream per ten ord
 
 ## Hosted observations
 
-### Railway Singapore load test
+### Singapore with all three bonus features enabled
+
+On 24 December 2026, Railway ran `af9a8db` in Singapore. A targeted check used 3 riders, 7 orders and 74 HTTP requests. All 7 orders were delivered.
+
+- Two ordinary acceptances produced no route. The rider delivered the orders in reverse order.
+- An opt-in on the second acceptance formed one route. The API returned the two expected 409s for delivery before both pickups and delivery to the wrong stop. Both deliveries then succeeded in sequence and the route cleared.
+- With three waiting orders and no local supply, a rider more than 6 km from pickup received and accepted an offer beyond the default 5 km radius.
+
+The subsequent load test used ordinary acceptances without the batching header. It exercised 100 moving riders with capacity two, 10 restaurants and 300 customers. All **17,501 requests** succeeded, including 300 signed payments, 300 acceptances and 2,612 location updates. The client observed one acceptance per order and at most two held orders per rider. All 30 sampled customer streams showed movement, an ETA update and location cleanup at delivery.
+
+| Elapsed time    | Created | Reached READY | Assigned | Picked up | Customer-confirmed deliveries |
+| --------------- | ------: | ------------: | -------: | --------: | ----------------------------: |
+| 120 seconds     |     300 |           299 |      297 |       297 |                           285 |
+| 125.555 seconds |     300 |           300 |      300 |       300 |                           300 |
+
+The final 15 deliveries took another 5.555 seconds. Client p95 was **1,054.59 ms** from READY response to first poll showing the offer, **174.81 ms** for acceptance, **130.99 ms** for location updates and **125.39 ms** from a ping to the matching SSE snapshot. Offer observation includes polling and network delay. Only the local tests audited historical reservations directly in PostgreSQL.
+
+### Earlier Railway Singapore baseline
 
 On 24 December 2026, Railway ran revision `db374d7` in Singapore with one API instance and one private PostgreSQL database with PostGIS. The API service ran dispatch in a separate worker process. Rate limits were active. Batching and surge were disabled.
 
@@ -105,7 +122,7 @@ The HTTPS client submitted 300 orders over 120 seconds for 300 customers and 10 
 
 Customers confirmed the final 15 deliveries in the next 5.404 seconds. All **17,500 HTTP requests** succeeded, including 300 signed payment webhooks, 300 offer acceptances and 2,609 location updates. The client observed one acceptance per order and no rider holding more than two orders. All 30 sampled SSE streams showed movement and an updated ETA, cleared the location on delivery and closed.
 
-### Client latency by Railway region
+### Earlier client latency by Railway region
 
 The same HTTPS client ran the paced workload once in each region. Times are p95 in milliseconds. The last column shows the reduction relative to Virginia.
 
